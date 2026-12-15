@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
 
-import { getAuthSessionFromHeaders } from "@/lib/auth/server";
 import { getDb } from "@/lib/db/connection";
 import {
   verificationRequiredResponse,
@@ -50,15 +49,10 @@ export async function POST(
     return rateLimitResponse;
   }
   const body = (await request.json().catch(() => null)) as unknown;
-  // Only for keeping a signature: signing itself never needs an account.
-  const session = await getAuthSessionFromHeaders(request.headers).catch(
-    () => null,
-  );
 
   try {
     const payload = await submitSigningForToken(token, body, {
       database: getDb(),
-      signedInAccount: session?.user ?? null,
       verifiedMethods: verifiedMethodsForRequest(token, request),
       requestMeta: {
         ipAddress: getClientIpAddress(request.headers),

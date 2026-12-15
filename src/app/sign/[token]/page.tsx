@@ -2,12 +2,6 @@ import { cookies, headers } from "next/headers";
 
 import { SigningShell } from "@/components/signing/signing-shell";
 import { getDb } from "@/lib/db/connection";
-import { getAuthSession } from "@/lib/auth/server";
-import { isEmbeddedEnvelope } from "@/lib/embedding";
-import {
-  readSignature,
-  savedSignatureAccountForSigner,
-} from "@/lib/saved-signature";
 import {
   getClientIpAddress,
   getRequestUserAgent,
@@ -74,32 +68,12 @@ export default async function SignPage({
     }
   }
 
-  // Only for someone signed in to the account that confirmed the signer's
-  // address: the link alone may have been forwarded or sent to a shared
-  // inbox. Never on an embedded envelope, whose framing app holds the link.
-  const signatureAccount = record
-    ? savedSignatureAccountForSigner(
-        (await getAuthSession().catch(() => null))?.user,
-        record.signer.email,
-      )
-    : null;
-  const canRememberSignature =
-    record && signatureAccount
-      ? !(await isEmbeddedEnvelope(record.envelopeId).catch(() => true))
-      : false;
-  const savedSignature =
-    canRememberSignature && signatureAccount
-      ? await readSignature(signatureAccount).catch(() => null)
-      : null;
-
   return (
     <SigningShell
       initialState={initialState}
       key={token}
       record={record ?? undefined}
-      savedSignature={savedSignature}
       signatureProblem={signatureProblem}
-      canRememberSignature={canRememberSignature}
       token={token}
       verification={verification ?? undefined}
     />

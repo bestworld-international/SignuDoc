@@ -7,19 +7,10 @@ import {
   SUBFILTER_ETSI_CADES_DETACHED,
 } from "@signpdf/utils";
 import forge from "node-forge";
-import {
-  PDFArray,
-  PDFDict,
-  PDFHexString,
-  PDFName,
-  PDFNumber,
-  PDFString,
-  type PDFDocument,
-} from "pdf-lib";
+import type { PDFDocument } from "pdf-lib";
 
 import { truncateToWholeCharacters } from "../text-truncate.ts";
 import { children, elementBytes, readTlv } from "./der.ts";
-import { saveDocument } from "./pdf-signed-source.ts";
 
 // A PAdES baseline (B-B, or B-T with a timestamp) seal on a finished PDF.
 //
@@ -413,109 +404,6 @@ export type PreparedSealPdf = {
 };
 
 /**
- * The placeholder helper reads the form's /Fields and /SigFlags without
- * resolving a reference: an indirect /Fields is replaced by an empty list,
- * dropping every field the document had (a signature made before upload
- * among them). Both are made direct first.
- */
-function resolveFormEntries(pdfDocument: PDFDocument): void {
-  const acroForm = pdfDocument.catalog.lookupMaybe(
-    PDFName.of("AcroForm"),
-    PDFDict,
-  );
-
-  if (!acroForm) {
-    return;
-  }
-
-  const fields = acroForm.lookupMaybe(PDFName.of("Fields"), PDFArray);
-
-  if (fields && acroForm.get(PDFName.of("Fields")) !== fields) {
-    acroForm.set(PDFName.of("Fields"), fields.clone());
-  }
-
-  const flags = acroForm.lookupMaybe(PDFName.of("SigFlags"), PDFNumber);
-
-  if (flags && acroForm.get(PDFName.of("SigFlags")) !== flags) {
-    acroForm.set(PDFName.of("SigFlags"), PDFNumber.of(flags.asNumber()));
-  }
-}
-
-/**
- * The placeholder's field is always named "Signature1". A document someone
- * signed before has a field by that name, and two may not share one, so
- * the seal's takes the first of Signature1, Signature2 and so on that is
- * free. The seal's field is the last in the form's list.
- */
-function nameSealField(pdfDocument: PDFDocument): void {
-  const fields = pdfDocument.catalog
-    .lookupMaybe(PDFName.of("AcroForm"), PDFDict)
-    ?.lookupMaybe(PDFName.of("Fields"), PDFArray);
-
-  if (!fields || fields.size() < 2) {
-    return;
-  }
-
-  const name = (index: number) =>
-    fields
-      .lookupMaybe(index, PDFDict)
-      ?.lookupMaybe(PDFName.of("T"), PDFString, PDFHexString)
-      ?.decodeText();
-  const taken = new Set<string | undefined>();
-
-  for (let index = 0; index < fields.size() - 1; index += 1) {
-    taken.add(name(index));
-  }
-
-  let number = 1;
-
-  while (taken.has(`Signature${String(number)}`)) {
-    number += 1;
-  }
-
-  fields
-    .lookupMaybe(fields.size() - 1, PDFDict)
-    ?.set(PDFName.of("T"), PDFString.of(`Signature${String(number)}`));
-}
-
-/**
- * A text for @signpdf's placeholder, which wraps what it is given in
- * PDFString.of: that writes the low byte of every character, as it is, between
- * parentheses. A Thai (or any non-Latin-1) name would become unreadable bytes
- * and a ")" in a name would end the string early. So this returns the string's
- * final bytes, one character per byte: plain text with its parentheses and
- * backslashes escaped, or UTF-16BE behind a byte-order mark (the PDF text-string
- * encoding for anything outside ASCII) with the bytes that need it escaped.
- */
-export function pdfLiteralText(value: string): string {
-  const escape = (byte: number): string =>
-    byte === 0x28 || byte === 0x29 || byte === 0x5c
-      ? `\\${String.fromCharCode(byte)}`
-      : byte === 0x0d
-        ? "\\r"
-        : byte === 0x0a
-          ? "\\n"
-          : String.fromCharCode(byte);
-  const isAscii = /^[\x00-\x7f]*$/.test(value);
-
-  if (isAscii) {
-    return Array.from(value, (character) =>
-      escape(character.charCodeAt(0)),
-    ).join("");
-  }
-
-  let encoded = "\xfe\xff";
-
-  for (let index = 0; index < value.length; index += 1) {
-    const unit = value.charCodeAt(index);
-
-    encoded += escape(unit >> 8) + escape(unit & 0xff);
-  }
-
-  return encoded;
-}
-
-/**
  * Adds the seal's placeholder to the document, saves it, and writes the
  * byte range the seal will cover into the saved file. Nothing may change
  * the document after this.
@@ -524,21 +412,19 @@ export async function prepareSealedPdf(
   pdfDocument: PDFDocument,
   options: SealOptions,
 ): Promise<PreparedSealPdf> {
-  resolveFormEntries(pdfDocument);
   pdflibAddPlaceholder({
     appName: "SignuDoc",
-    contactInfo: pdfLiteralText(options.contactInfo ?? ""),
-    location: pdfLiteralText(options.location ?? ""),
-    name: pdfLiteralText(options.name),
+    contactInfo: options.contactInfo ?? "",
+    location: options.location ?? "",
+    name: options.name,
     pdfDoc: pdfDocument,
-    reason: pdfLiteralText(options.reason),
+    reason: options.reason,
     signatureLength: SIGNATURE_PLACEHOLDER_BYTES,
     signingTime: options.signingTime ?? new Date(),
     subFilter: SUBFILTER_ETSI_CADES_DETACHED,
   });
-  nameSealField(pdfDocument);
 
-  const saved = await saveDocument(pdfDocument);
+  const saved = await pdfDocument.save({ useObjectStreams: false });
   // Without its trailing newline, as @signpdf writes a sealed file: the
   // byte range must end exactly at the end of the file.
   const pdf = removeTrailingNewLine(bufferView(saved));
@@ -626,21 +512,6 @@ export async function saveSealedPdf(
 export type GeneratedSealIdentity = SealIdentity & { certificatePem: string };
 
 /**
- * Whether a certificate can be read back. Sealing parses it, so one that
- * cannot be (an older install wrote a Thai name into its own certificate as
- * PrintableString) must be replaced rather than reused.
- */
-export function isReadableCertificatePem(pem: string): boolean {
-  try {
-    forge.pki.certificateFromPem(pem);
-
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
  * A certificate made and signed by the install itself. It proves only that
  * the holder of this key sealed the file, which is what tamper evidence needs.
  */
@@ -671,23 +542,13 @@ export function createSelfSignedSealIdentity({
   certificate.validity.notBefore = now;
   certificate.validity.notAfter = notAfter;
 
-  // UTF8String, not forge's default PrintableString, which keeps only the low
-  // byte of each character: a Thai name made a certificate that could not be
-  // read back at all, and "Łukasz" became "Aukasz".
-  // (The typings call this field a Class, but it holds a Type.)
-  const utf8 = forge.asn1.Type.UTF8 as unknown as forge.asn1.Class;
   const subject = [
-    {
-      name: "commonName",
-      value: truncateToWholeCharacters(commonName, 64),
-      valueTagClass: utf8,
-    },
+    { name: "commonName", value: truncateToWholeCharacters(commonName, 64) },
     ...(organization
       ? [
           {
             name: "organizationName",
             value: truncateToWholeCharacters(organization, 64),
-            valueTagClass: utf8,
           },
         ]
       : []),

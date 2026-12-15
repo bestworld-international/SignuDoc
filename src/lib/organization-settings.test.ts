@@ -7,7 +7,6 @@ import {
   CONSENT_DISCLOSURE_NOTICE_REQUIRED,
   diffSettings,
   OrganizationSettingsError,
-  toOrganizationSettingsView,
   updateOrganizationSettings,
 } from "./organization-settings.ts";
 import { resolveSettings, type AppSettings } from "./settings.ts";
@@ -15,10 +14,8 @@ import { resolveSettings, type AppSettings } from "./settings.ts";
 const stored: AppSettings = {
   allowedEmailDomains: ["acme.com"],
   brandColor: null,
-  consentAtFinish: false,
   consentDisclosure: null,
   emailReadyAt: null,
-  emailReadyVia: null,
   logoVersion: null,
   organizationName: "Acme Corp",
   part11Mode: false,
@@ -37,7 +34,6 @@ const stored: AppSettings = {
 const storedRow = {
   allowed_email_domains: stored.allowedEmailDomains,
   brand_color: stored.brandColor,
-  consent_at_finish: stored.consentAtFinish,
   consent_disclosure: stored.consentDisclosure,
   email_ready_at: stored.emailReadyAt,
   logo_hash: stored.logoVersion,
@@ -446,69 +442,5 @@ test("a change to the disclosure is listed in the audit trail", () => {
 
   assert.deepEqual(changes, {
     consentDisclosure: { from: null, to: "Custom words." },
-  });
-});
-
-test("signers agree before the document opens unless an administrator chooses Finish", async () => {
-  const current = resolveSettings(stored, {});
-
-  assert.equal(current.consentAtFinish, false);
-  assert.equal(toOrganizationSettingsView(current).consentAtFinish, false);
-
-  const atFinish = await updateOrganizationSettings(
-    { ...form, consentAtFinish: true },
-    current,
-    fakeDatabase().database,
-  );
-
-  assert.equal(atFinish.consentAtFinish, true);
-
-  // A form that does not send the choice leaves it as it was.
-  const unchanged = await updateOrganizationSettings(
-    form,
-    resolveSettings({ ...stored, consentAtFinish: true }, {}),
-    fakeDatabase({ ...storedRow, consent_at_finish: true }).database,
-  );
-
-  assert.equal(unchanged.consentAtFinish, true);
-});
-
-test("the choice of when signers agree must be yes or no", async () => {
-  const { database, saved } = fakeDatabase();
-
-  await assert.rejects(
-    updateOrganizationSettings(
-      { ...form, consentAtFinish: "yes" },
-      resolveSettings(stored, {}),
-      database,
-    ),
-    (error: unknown) => {
-      assert.ok(error instanceof OrganizationSettingsError);
-      assert.deepEqual(Object.keys(error.fieldErrors), ["consentAtFinish"]);
-
-      return true;
-    },
-  );
-  assert.equal(saved.values, null);
-});
-
-test("the hosted service always asks before the document opens", async () => {
-  const current = resolveSettings(
-    { ...stored, consentAtFinish: true },
-    { HOSTED_MODE: "1" },
-  );
-  const result = await updateOrganizationSettings(
-    { ...form, consentAtFinish: true },
-    resolveSettings(stored, { HOSTED_MODE: "1" }),
-    fakeDatabase().database,
-  );
-
-  assert.equal(current.consentAtFinish, false);
-  assert.equal(result.consentAtFinish, false);
-});
-
-test("a change to when signers agree is listed in the audit trail", () => {
-  assert.deepEqual(diffSettings(stored, { ...stored, consentAtFinish: true }), {
-    consentAtFinish: { from: false, to: true },
   });
 });

@@ -6,8 +6,9 @@ import {
   PDFName,
   PDFNumber,
   PDFRef,
-  PDFString,
+  PDFStream,
   type PDFImage,
+  type PDFObject,
   type PDFPage,
 } from "pdf-lib";
 
@@ -23,19 +24,12 @@ import {
 } from "./pdf-page-geometry.ts";
 import {
   appendIncrementalUpdate,
-  changedObjects,
   digestOfRanges,
   prepareSignedUpdate,
   readTrailer,
-  reserveObjectNumbers,
   signaturePlaceholder,
-  snapshot,
+  type UpdatedObject,
 } from "./pdf-incremental.ts";
-import {
-  flattenFormUnlessSigned,
-  loadSourceDocument,
-  saveDocument,
-} from "./pdf-signed-source.ts";
 import type { StorageService } from "./storage.ts";
 
 // Revisions for documents each signer signs with their own certificate.
@@ -58,6 +52,104 @@ const LOCKED_ANNOTATION_FLAGS = 4 | 64 | 128 | 512;
 
 /** Print, locked: a signature widget. */
 const SIGNATURE_WIDGET_FLAGS = 4 | 128;
+
+function serialize(object: PDFObject): Buffer {
+  const buffer = new Uint8Array(object.sizeInBytes());
+
+  object.copyBytesInto(buffer, 0);
+
+  return Buffer.from(buffer);
+}
+
+type Snapshot = Map<string, { object: PDFObject; text: string | null }>;
+
+/** How every object looks before an edit, to find what the edit changed. */
+function snapshot(document: PDFDocument): Snapshot {
+  const result: Snapshot = new Map();
+
+  for (const [ref, object] of document.context.enumerateIndirectObjects()) {
+    result.set(ref.tag, {
+      object,
+      // Streams are compared by identity: pdf-lib never edits one in place.
+      text:
+        object instanceof PDFStream
+          ? object.dict.toString()
+          : object.toString(),
+    });
+  }
+
+  return result;
+}
+
+/** The object numbers reachable from the catalog. */
+function reachable(document: PDFDocument, root: PDFRef): Set<string> {
+  const seen = new Set<string>();
+  const stack: PDFObject[] = [root];
+
+  while (stack.length > 0) {
+    const value = stack.pop()!;
+
+    if (value instanceof PDFRef) {
+      if (seen.has(value.tag)) {
+        continue;
+      }
+
+      seen.add(value.tag);
+
+      const target = document.context.lookup(value);
+
+      if (target) {
+        stack.push(target);
+      }
+    } else if (value instanceof PDFDict) {
+      for (const [, entry] of value.entries()) {
+        stack.push(entry);
+      }
+    } else if (value instanceof PDFArray) {
+      for (let index = 0; index < value.size(); index += 1) {
+        stack.push(value.get(index));
+      }
+    } else if (value instanceof PDFStream) {
+      stack.push(value.dict);
+    }
+  }
+
+  return seen;
+}
+
+/** The objects an edit added or changed that the document still uses. */
+function changedObjects(
+  document: PDFDocument,
+  before: Snapshot,
+  root: PDFRef,
+): UpdatedObject[] {
+  const used = reachable(document, root);
+  const objects: UpdatedObject[] = [];
+
+  for (const [ref, object] of document.context.enumerateIndirectObjects()) {
+    if (!used.has(ref.tag)) {
+      continue;
+    }
+
+    const previous = before.get(ref.tag);
+    const changed =
+      !previous ||
+      previous.object !== object ||
+      previous.text !==
+        (object instanceof PDFStream
+          ? object.dict.toString()
+          : object.toString());
+
+    if (changed) {
+      objects.push({
+        body: serialize(object),
+        ref: { generation: ref.generationNumber, number: ref.objectNumber },
+      });
+    }
+  }
+
+  return objects;
+}
 
 function pdfDate(date: Date): string {
   return `D:${date.toISOString().replace(/[-:T]/g, "").slice(0, 14)}Z`;
@@ -95,37 +187,6 @@ export type RevisionEditContext = {
  * file and the parts of it the signature must cover; `fillSignature` puts the
  * CMS in. Without `signature` the file comes back complete.
  */
-/**
- * `wanted`, or "wanted (2)", "wanted (3)" and so on when a field already
- * has that name: a source that was signed before (a SignuDoc file uploaded
- * again, say) can hold a field by the same name, and two may not share one.
- */
-function freeFieldName(document: PDFDocument, wanted: string): string {
-  const fields = document.catalog
-    .lookupMaybe(PDFName.of("AcroForm"), PDFDict)
-    ?.lookupMaybe(PDFName.of("Fields"), PDFArray);
-  const taken = new Set<string>();
-
-  for (let index = 0; index < (fields?.size() ?? 0); index += 1) {
-    const name = fields!
-      .lookupMaybe(index, PDFDict)
-      ?.lookupMaybe(PDFName.of("T"), PDFString, PDFHexString)
-      ?.decodeText();
-
-    if (name !== undefined) {
-      taken.add(name);
-    }
-  }
-
-  let name = wanted;
-
-  for (let number = 2; taken.has(name); number += 1) {
-    name = `${wanted} (${String(number)})`;
-  }
-
-  return name;
-}
-
 export async function appendRevision(
   bytes: Uint8Array,
   {
@@ -141,9 +202,6 @@ export async function appendRevision(
 }> {
   const document = await PDFDocument.load(bytes, { updateMetadata: false });
   const trailer = readTrailer(bytes);
-
-  reserveObjectNumbers(document, trailer);
-
   const root = PDFRef.of(trailer.root.number, trailer.root.generation);
   const before = snapshot(document);
   // Its number is taken now; the dictionary itself is written by hand.
@@ -173,7 +231,7 @@ export async function appendRevision(
       P: placed.page.ref,
       Rect: placed.rect,
       Subtype: "Widget",
-      T: PDFHexString.fromText(freeFieldName(document, signature.fieldName)),
+      T: PDFHexString.fromText(signature.fieldName),
       Type: "Annot",
       V: signatureRef,
     });
@@ -247,17 +305,20 @@ export function signedContentDigest(
 /**
  * Revision 0: the source document, with any form it had flattened, saved
  * so that later revisions can be added to it (a classic cross-reference
- * table). Nothing is signed yet. A source that carries a signature is
- * returned as it is: saving it again would break that signature.
+ * table). Nothing is signed yet.
  */
 export async function prepareRevisionZero(
   source: Uint8Array,
 ): Promise<Uint8Array> {
-  const document = await loadSourceDocument(source, { updateMetadata: false });
+  const document = await PDFDocument.load(source, { updateMetadata: false });
 
-  flattenFormUnlessSigned(document);
+  try {
+    document.getForm().flatten();
+  } catch {
+    // Most source PDFs have no form.
+  }
 
-  return saveDocument(document);
+  return document.save({ useObjectStreams: false });
 }
 
 /**

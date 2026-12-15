@@ -8,16 +8,16 @@ replace the licenses for redistributed third-party files.
 
 ### 1. Great Vibes font
 
-- **Bundled path:** `src/assets/fonts/GreatVibes-Regular.ttf`, with web copies cut from it in `src/assets/fonts/web/GreatVibes-Regular-latin.woff2` and `GreatVibes-Regular-rest.woff2` (subset and converted to WOFF2 by `scripts/build-web-fonts.py`)
-- **Used by:** `src/lib/services/pdf-fonts.ts` (typed signatures), `src/app/fonts.ts` (the typed-signature preview)
+- **Bundled path:** `src/assets/fonts/GreatVibes-Regular.ttf`
+- **Used by:** `src/lib/services/pdf-fonts.ts` (typed signatures)
 - **License:** SIL Open Font License 1.1
 - **Full license text:** `src/assets/fonts/LICENSE-GreatVibes-OFL.txt`
 
 ### 2. Noto Sans fonts
 
-- **Bundled paths:** `src/assets/fonts/NotoSans-Regular.ttf`, `src/assets/fonts/NotoSans-Bold.ttf`, with a web copy cut from the Regular in `src/assets/fonts/web/NotoSans-Regular-rest.woff2` (subset and converted to WOFF2 by `scripts/build-web-fonts.py`)
+- **Bundled paths:** `src/assets/fonts/NotoSans-Regular.ttf`, `src/assets/fonts/NotoSans-Bold.ttf`
 - **Source project:** https://github.com/notofonts/latin-greek-cyrillic (version 2.015, unhinted)
-- **Used by:** `src/lib/services/pdf-fonts.ts` (text on signed PDFs and audit certificates), `src/app/fonts.ts` (letters a typed signature's script font lacks)
+- **Used by:** `src/lib/services/pdf-fonts.ts` (text on signed PDFs and audit certificates)
 - **License:** SIL Open Font License 1.1
 - **Full license text:** `src/assets/fonts/LICENSE-NotoSans-OFL.txt`
 
@@ -29,14 +29,6 @@ replace the licenses for redistributed third-party files.
 - **License:** SIL Open Font License 1.1
 - **Full license text:** `src/assets/fonts/LICENSE-NotoSansCJK-OFL.txt`
 - **Notes:** This is a modified version: fixed at weight 400, with only the default glyph of each character kept. The license file records how it was made.
-
-### 3a. Noto Sans Thai fonts
-
-- **Bundled paths:** `src/assets/fonts/NotoSansThai-Regular.ttf`, `src/assets/fonts/NotoSansThai-Bold.ttf`, with a web copy cut from the Regular in `src/assets/fonts/web/NotoSansThai-Regular-thai.woff2` (subset and converted to WOFF2 by `scripts/build-web-fonts.py`)
-- **Source project:** https://github.com/notofonts/thai (release `NotoSansThai-v2.002`, static TTFs, unmodified)
-- **Used by:** `src/lib/services/pdf-fonts.ts` (Thai text on signed PDFs and audit certificates), `src/app/fonts.ts` (Thai text in the web pages, Regular only)
-- **License:** SIL Open Font License 1.1
-- **Full license text:** `src/assets/fonts/LICENSE-NotoSansThai-OFL.txt`
 
 ### 4. Mozilla PDF.js legacy worker asset
 

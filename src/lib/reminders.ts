@@ -32,11 +32,8 @@ import {
 import {
   buildAccountLine,
   buildDeadlineLine,
-  buildSharedAddressLine,
   describeRequestedAction,
-  subjectForSigner,
 } from "./services/signing-invitation-email.ts";
-import { findSignersSharingEmailOrNone } from "./signers-sharing-email.ts";
 import { isEmbeddedEnvelope } from "./embedding.ts";
 import { withUserEmailLegalFooter } from "./services/email-legal-footer.ts";
 import {
@@ -259,8 +256,6 @@ function buildReminderEmail(input: {
   kind: ReminderRequest["kind"];
   part11?: boolean;
   senderName: string;
-  /** Another signer has the same address: name who this one is for. */
-  sharedAddress?: boolean;
   signerEmail: string;
   signerName: string;
   signerRole?: "approver" | "signer";
@@ -268,20 +263,12 @@ function buildReminderEmail(input: {
 }) {
   const automatic = input.kind === "automatic";
   const action = describeRequestedAction(input.signerRole);
-  const subject = subjectForSigner(
-    automatic
-      ? `Reminder: ${input.senderName} is waiting for your ${action.noun} on "${input.envelopeTitle}"`
-      : `${input.senderName} sent you a reminder to ${action.verb} "${input.envelopeTitle}"`,
-    input.signerName,
-    input.sharedAddress,
-  );
+  const subject = automatic
+    ? `Reminder: ${input.senderName} is waiting for your ${action.noun} on "${input.envelopeTitle}"`
+    : `${input.senderName} sent you a reminder to ${action.verb} "${input.envelopeTitle}"`;
   const introLine = automatic
     ? `${input.senderName} is still waiting for your ${action.noun} on "${input.envelopeTitle}", sent through ${input.branding.productName}.`
     : `${input.senderName} sent you a reminder to ${action.verb} "${input.envelopeTitle}" through ${input.branding.productName}.`;
-  const sharedAddressLine = buildSharedAddressLine(
-    input.signerName,
-    input.sharedAddress,
-  );
   const deadlineLine = buildDeadlineLine(input.expiresAt);
   const accountLine = buildAccountLine(
     input.branding.productName,
@@ -295,7 +282,6 @@ function buildReminderEmail(input: {
     "",
     `${action.linkText} here:`,
     input.signingUrl,
-    ...(sharedAddressLine ? ["", sharedAddressLine] : []),
     ...(deadlineLine ? ["", deadlineLine] : []),
     "",
     accountLine,
@@ -305,7 +291,6 @@ function buildReminderEmail(input: {
     `<p>Hi ${escapeHtml(input.signerName)},</p>`,
     `<p>${escapeHtml(introLine)}</p>`,
     `<p><a href="${escapeHtml(input.signingUrl)}">${escapeHtml(action.linkText)}</a></p>`,
-    sharedAddressLine ? `<p>${escapeHtml(sharedAddressLine)}</p>` : "",
     deadlineLine ? `<p>${escapeHtml(deadlineLine)}</p>` : "",
     `<p>${escapeHtml(accountLine)}</p>`,
     "<p>If you receive a newer invitation or reminder link, use the newest one.</p>",
@@ -602,11 +587,6 @@ async function deliverReminder(
   let reminderMessageId: string | undefined;
 
   try {
-    const sharingEmail = await findSignersSharingEmailOrNone(
-      persisted.envelopeId,
-      database,
-    );
-
     reminderMessageId = (
       await emailService.send(
         buildReminderEmail({
@@ -617,7 +597,6 @@ async function deliverReminder(
           kind,
           part11: persisted.envelopePart11,
           senderName: persisted.senderName,
-          sharedAddress: sharingEmail.has(persisted.signerId),
           signerEmail: persisted.signerEmail,
           signerName: persisted.signerName,
           signerRole: persisted.signerRole,

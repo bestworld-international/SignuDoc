@@ -12,7 +12,7 @@ import {
   nameSchema,
   nonEmptyStringSchema,
 } from "./common.ts";
-import { duplicateSignerEmailMessage, signerIdentityKey } from "./signer.ts";
+import { duplicateSignerEmailMessage } from "./signer.ts";
 
 export const MAX_TEMPLATE_ROLE_NAME_LENGTH = 60;
 
@@ -97,13 +97,12 @@ export const useTemplateSchema = z.object({
     .min(1)
     .max(MAX_SIGNERS_CEILING)
     .superRefine((signers, ctx) => {
-      // Two people may share an address when their names differ.
-      const people = new Set<string>();
+      const emails = new Set<string>();
 
       for (const [index, signer] of signers.entries()) {
-        const person = signerIdentityKey(signer);
+        const email = signer.email.toLowerCase();
 
-        if (people.has(person)) {
+        if (emails.has(email)) {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
             message: duplicateSignerEmailMessage,
@@ -111,7 +110,7 @@ export const useTemplateSchema = z.object({
           });
         }
 
-        people.add(person);
+        emails.add(email);
       }
     }),
   title: envelopeTitleSchema,

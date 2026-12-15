@@ -3,7 +3,7 @@ import { type EnvSource } from "../../utils/env.ts";
 // Which storage the app uses. Kept free of the drivers themselves so the
 // request proxy can ask without loading them.
 
-export type StorageDriver = "azure" | "blob" | "local";
+export type StorageDriver = "blob" | "local" | "s3";
 
 /** True when a Vercel Blob store is connected to the project. */
 export function hasBlobCredentials(env: EnvSource = process.env): boolean {
@@ -12,16 +12,18 @@ export function hasBlobCredentials(env: EnvSource = process.env): boolean {
   );
 }
 
+/**True when an s3 bucket is configured in the environment */
+export function hasS3Credentials(env: EnvSource = process.env): boolean {
+  return Boolean(env.AWS_S3_BUCKET?.trim());
+}
+
 /**
- * - "azure": Azure Blob Storage. Only with STORAGE_DRIVER=azure: the Azure
- *   variables are common names other tooling sets too, and picking them up
- *   by themselves could switch an install away from the store its documents
- *   are in.
- * - "blob": Vercel Blob. Chosen automatically once a Blob store is connected
- *   to the project, and always on Vercel, where there is no disk to keep
- *   files on.
+ * - "blob": Vercel blob. Chosen automatically once a Blob store is
+ * connected to the project, and always on Vercel, where there is no
+ * disk to keep files on.
+ * - "s3": Amazon S3 (or S3-compatible bucket).
  * - "local": files on this machine's disk. The default everywhere else.
- *
+ * 
  * STORAGE_DRIVER overrides the choice.
  */
 export function resolveStorageDriver(
@@ -30,17 +32,22 @@ export function resolveStorageDriver(
   const configuredDriver = env.STORAGE_DRIVER?.trim().toLowerCase();
 
   if (
-    configuredDriver === "azure" ||
-    configuredDriver === "blob" ||
-    configuredDriver === "local"
+    configuredDriver == "blob" ||
+    configuredDriver == "local" ||
+    configuredDriver == "s3"
   ) {
     return configuredDriver;
   }
 
   if (configuredDriver) {
     throw new Error(
-      `Unknown STORAGE_DRIVER "${configuredDriver}". Use "azure", "blob" or "local", or leave it unset.`,
+      `Unknown STRAGE DRIVER "${configuredDriver}" . Use "blob", "local", or "s3"
+      or leave it unset`
     );
+  }
+
+  if(hasS3Credentials(env)) {
+    return "s3";
   }
 
   return hasBlobCredentials(env) || env.VERCEL === "1" ? "blob" : "local";

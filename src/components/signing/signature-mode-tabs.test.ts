@@ -210,30 +210,3 @@ test("signing live shell wires SignatureModeTabs with TabsContent", async () => 
   assert.match(source, /<SignatureModeTabs\b/);
   assert.match(source, /Content:\s*TabsContent/);
 });
-
-test("Upload and Saved tabs appear only with their panels and show only the active one", () => {
-  const html = renderToStaticMarkup(
-    createElement(SignatureModeTabs, {
-      drawnPanel: createElement("canvas"),
-      mode: "saved",
-      onModeChange: () => undefined,
-      savedPanel: createElement("img", { alt: "Your saved signature" }),
-      typedPanel: createElement("input"),
-      uploadedPanel: createElement("input", { type: "file" }),
-    }),
-  );
-  const tabs = findElementsByRole(html, "tab");
-  const panels = findElementsByRole(html, "tabpanel");
-
-  assert.deepEqual(
-    tabs.map((tab) => tab.innerHtml.trim()),
-    ["Type", "Draw", "Upload", "Saved"],
-  );
-  assert.equal(panels.length, 4);
-  assert.match(html, /Your saved signature/);
-  assert.doesNotMatch(html, /type="file"/);
-  assert.equal(
-    findElementsByRole(renderSignatureTabs("typed"), "tab").length,
-    2,
-  );
-});

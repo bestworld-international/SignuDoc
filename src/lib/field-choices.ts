@@ -1,5 +1,5 @@
 // The rules for the fields a signer answers by choosing or by typing a
-// number: dropdowns, radio buttons, groups of checkboxes and number fields. Shared by the field
+// number: dropdowns, radio buttons and number fields. Shared by the field
 // editor, the signing page and the server, so all three agree.
 
 import {
@@ -11,7 +11,6 @@ export const MAX_FIELD_OPTIONS = 20;
 export const MAX_FIELD_OPTION_LENGTH = 80;
 export const MIN_FIELD_OPTIONS = 2;
 export const MAX_RADIO_GROUP_BUTTONS = 20;
-export const MAX_CHECKBOX_GROUP_BOXES = 20;
 export const MAX_NUMBER_ENTRY_LENGTH = 40;
 
 export const NUMBER_ENTRY_MESSAGE = "Enter a number, such as 1250 or 12.5.";
@@ -137,127 +136,28 @@ export function labelTextToShow(
   return typedText.trim() === saved ? typedText : saved;
 }
 
-/**
- * How many boxes of a checkbox group the signer must tick: at least, at
- * most or exactly a number of them, or all of them.
- */
-export const selectionRules = [
-  "at_least",
-  "at_most",
-  "exactly",
-  "all",
-] as const;
-
-export type SelectionRule = (typeof selectionRules)[number];
-
 type ChoiceField = {
   groupId?: string | null;
   options?: readonly string[] | null;
   required: boolean;
-  selectionCount?: number | null;
-  selectionRule?: SelectionRule | null;
   signerId: string;
   type: string;
 };
 
-/** True for a checkbox that is answered together with others. */
-export function isGroupedCheckbox(
-  field: Pick<ChoiceField, "groupId" | "type">,
-): boolean {
-  return field.type === "checkbox" && Boolean(field.groupId);
-}
-
-/** True for a field answered as part of a group: radio buttons, grouped checkboxes. */
-function isGroupedField(field: Pick<ChoiceField, "groupId" | "type">): boolean {
-  return (
-    (field.type === "radio" || field.type === "checkbox") &&
-    Boolean(field.groupId)
-  );
-}
-
-/**
- * The fewest and the most boxes a group of `size` checkboxes may have
- * ticked under its rule.
- */
-export function selectionBounds(
-  rule: SelectionRule,
-  count: number | null | undefined,
-  size: number,
-): { max: number; min: number } {
-  const wanted = count ?? 1;
-
-  switch (rule) {
-    case "at_least":
-      return { max: size, min: wanted };
-    case "at_most":
-      return { max: wanted, min: 0 };
-    case "exactly":
-      return { max: wanted, min: wanted };
-    case "all":
-      return { max: size, min: size };
-  }
-}
-
-/**
- * Whether a checkbox group's rule asks for at least one ticked box. The
- * boxes of such a group are required; those of an "at most" group are not.
- */
-export function selectionRuleNeedsAnswer(rule: SelectionRule): boolean {
-  return rule !== "at_most";
-}
-
-function boxes(count: number): string {
-  return count === 1 ? "1 box" : `${String(count)} boxes`;
-}
-
-/** The rule of a checkbox group, as an instruction to the signer. */
-export function describeSelectionRule(
-  rule: SelectionRule,
-  count: number | null | undefined,
-): string {
-  const wanted = count ?? 1;
-
-  switch (rule) {
-    case "at_least":
-      return `Tick at least ${boxes(wanted)}`;
-    case "at_most":
-      return `Tick at most ${boxes(wanted)}`;
-    case "exactly":
-      return `Tick exactly ${boxes(wanted)}`;
-    case "all":
-      return "Tick every box";
-  }
-}
-
 export type ChoiceFieldProblem = {
-  kind:
-    | "checkbox_group_rule"
-    | "checkbox_group_size"
-    | "dropdown_options"
-    | "radio_group_size";
+  kind: "dropdown_options" | "radio_group_size";
   signerId: string;
 };
 
 /**
  * What still has to be fixed before an envelope can be sent: a dropdown
- * with fewer than two choices, a radio button or checkbox group with a
- * single member, or a checkbox group whose rule asks for more boxes than it
- * has. A draft may be saved in any of these states, because the editor
- * saves as the sender works.
+ * with fewer than two choices, or a radio button on its own. A draft may be
+ * saved in either state, because the editor saves as the sender works.
  */
 export function findChoiceFieldProblem(
   fields: readonly ChoiceField[],
 ): ChoiceFieldProblem | null {
   const groupSizes = new Map<string, { count: number; signerId: string }>();
-  const checkboxGroups = new Map<
-    string,
-    {
-      count: number;
-      selectionCount: number | null | undefined;
-      selectionRule: SelectionRule | null | undefined;
-      signerId: string;
-    }
-  >();
 
   for (const field of fields) {
     if (
@@ -276,44 +176,11 @@ export function findChoiceFieldProblem(
         groupSizes.set(field.groupId, { count: 1, signerId: field.signerId });
       }
     }
-
-    if (field.type === "checkbox" && field.groupId) {
-      const group = checkboxGroups.get(field.groupId);
-
-      if (group) {
-        group.count += 1;
-      } else {
-        checkboxGroups.set(field.groupId, {
-          count: 1,
-          selectionCount: field.selectionCount,
-          selectionRule: field.selectionRule,
-          signerId: field.signerId,
-        });
-      }
-    }
   }
 
   for (const group of groupSizes.values()) {
     if (group.count < MIN_FIELD_OPTIONS) {
       return { kind: "radio_group_size", signerId: group.signerId };
-    }
-  }
-
-  for (const group of checkboxGroups.values()) {
-    if (group.count < MIN_FIELD_OPTIONS) {
-      return { kind: "checkbox_group_size", signerId: group.signerId };
-    }
-
-    // "At most" any number is always possible: ticking none is allowed.
-    if (
-      group.selectionRule !== "at_most" &&
-      selectionBounds(
-        group.selectionRule ?? "at_least",
-        group.selectionCount,
-        group.count,
-      ).min > group.count
-    ) {
-      return { kind: "checkbox_group_rule", signerId: group.signerId };
     }
   }
 
@@ -324,21 +191,14 @@ export function describeChoiceFieldProblem(
   problem: ChoiceFieldProblem,
   signerName: string,
 ): string {
-  switch (problem.kind) {
-    case "dropdown_options":
-      return `A dropdown for ${signerName} needs at least two choices. Select it and add them.`;
-    case "radio_group_size":
-      return `A radio button for ${signerName} is on its own. Add another button to its group, or remove it.`;
-    case "checkbox_group_size":
-      return `A checkbox group for ${signerName} has only one box. Add another box to the group, or remove it.`;
-    case "checkbox_group_rule":
-      return `A checkbox group for ${signerName} asks for more ticked boxes than it has. Add boxes, or lower the number.`;
-  }
+  return problem.kind === "dropdown_options"
+    ? `A dropdown for ${signerName} needs at least two choices. Select it and add them.`
+    : `A radio button for ${signerName} is on its own. Add another button to its group, or remove it.`;
 }
 
 /**
  * How many things a signer is asked to do, counting a group of radio
- * buttons or of checkboxes as one.
+ * buttons as one.
  */
 export function countAnswerableFields<
   Field extends Pick<ChoiceField, "groupId" | "type">,
@@ -351,7 +211,7 @@ export function countAnswerableFields<
       continue;
     }
 
-    if (isGroupedField(field) && field.groupId) {
+    if (field.type === "radio" && field.groupId) {
       if (seenGroups.has(field.groupId)) {
         continue;
       }
@@ -428,85 +288,4 @@ export function judgeRadioGroups<Field extends ChoiceField>(
   }
 
   return verdict;
-}
-
-export type CheckboxGroupProblem = {
-  groupId: string;
-  kind: "too_few" | "too_many";
-  selectionCount: number | null;
-  selectionRule: SelectionRule;
-};
-
-/**
- * Judges the checkbox groups against their rules, and returns a group with
- * too many boxes ticked, else the first group with too few, or null. A group
- * with too many comes first so the signer is told about it even while an
- * earlier group still waits for an answer.
- */
-export function judgeCheckboxGroups<Field extends ChoiceField>(
-  fields: readonly Field[],
-  isChecked: (field: Field) => boolean,
-): CheckboxGroupProblem | null {
-  const groups = new Map<
-    string,
-    {
-      checked: number;
-      selectionCount: number | null;
-      selectionRule: SelectionRule;
-      size: number;
-    }
-  >();
-
-  for (const field of fields) {
-    if (field.type !== "checkbox" || !field.groupId) {
-      continue;
-    }
-
-    const group = groups.get(field.groupId) ?? {
-      checked: 0,
-      selectionCount: field.selectionCount ?? null,
-      selectionRule: field.selectionRule ?? "at_least",
-      size: 0,
-    };
-
-    group.size += 1;
-
-    if (isChecked(field)) {
-      group.checked += 1;
-    }
-
-    groups.set(field.groupId, group);
-  }
-
-  let tooFew: CheckboxGroupProblem | null = null;
-
-  for (const [groupId, group] of groups) {
-    const { max, min } = selectionBounds(
-      group.selectionRule,
-      group.selectionCount,
-      group.size,
-    );
-    const problem = {
-      groupId,
-      selectionCount: group.selectionCount,
-      selectionRule: group.selectionRule,
-    };
-
-    if (group.checked > max) {
-      return { ...problem, kind: "too_many" };
-    }
-
-    if (group.checked < min) {
-      tooFew ??= { ...problem, kind: "too_few" };
-    }
-  }
-
-  return tooFew;
-}
-
-/** What a signer is told about a checkbox group they have not answered right. */
-export function describeCheckboxGroupProblem(
-  problem: CheckboxGroupProblem,
-): string {
-  return `${describeSelectionRule(problem.selectionRule, problem.selectionCount)} in each checkbox group.`;
 }

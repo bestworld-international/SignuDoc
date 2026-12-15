@@ -7,7 +7,7 @@ import {
   getEmailStatus,
   recheckEmailDomain,
 } from "@/lib/email-status";
-import { sendTestEmail, testEmailReply } from "@/lib/email-test";
+import { sendTestEmail } from "@/lib/email-test";
 import { recordAdminActivity } from "@/lib/services/admin-activity";
 import { logRouteError } from "@/lib/security/logging";
 import {
@@ -86,9 +86,10 @@ export async function POST(request: Request) {
         to: session.user.email,
       });
 
-      const reply = testEmailReply(await getEmailStatus(), result);
-
-      return NextResponse.json(reply.body, { status: reply.httpStatus });
+      return NextResponse.json(
+        { status: await getEmailStatus(), test: result },
+        { status: result.sent ? 200 : 502 },
+      );
     }
 
     const status =

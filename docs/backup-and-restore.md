@@ -9,8 +9,6 @@ A SignuDoc install keeps its records in two places: the Postgres database (accou
 
 So the daily backup is worth turning on for any install whose documents matter. It is optional, and you set it up by hand.
 
-The daily backup works with Vercel Blob only. On Azure Blob Storage (`STORAGE_DRIVER=azure`), leave `BACKUP_BLOB_READ_WRITE_TOKEN` unset; see [Azure Blob Storage](self-hosting.md#azure-blob-storage) for what protects its documents instead.
-
 ## Turn on the daily backup
 
 The backup copies the install, once a day, to a second Blob store that you keep apart from the first.

@@ -19,7 +19,6 @@ import {
 } from "./envelopes.ts";
 import type { EnvelopeRecord } from "./schemas/envelope.ts";
 import {
-  duplicateCopyRecipientEmailMessage,
   duplicateSignerEmailMessage,
   type SignerRecord,
 } from "./schemas/signer.ts";
@@ -630,7 +629,7 @@ test("a passed deadline can still have a signer corrected", async () => {
   });
 });
 
-test("another signer's email under that signer's name is refused", async () => {
+test("another signer's email is refused", async () => {
   const { userId } = await createOwner();
   const envelopeId = await createEnvelope({ userId });
   const first = await createSigner({
@@ -645,12 +644,9 @@ test("another signer's email under that signer's name is refused", async () => {
     status: "pending",
   });
 
-  // The same name at the same address is one person entered twice,
-  // whatever the case or the spaces.
   await assert.rejects(
     correct(userId, envelopeId, second.signerId, {
-      email: "RILEY@example.test",
-      name: "riley  recipient",
+      email: "riley@example.test",
     }),
     (error: unknown) => {
       assert.ok(error instanceof EnvelopeMutationError);
@@ -660,73 +656,6 @@ test("another signer's email under that signer's name is refused", async () => {
     },
   );
   assert.equal((await readSigner(first.signerId)).email, "riley@example.test");
-  assert.equal((await readSigner(second.signerId)).email, "casey@example.test");
-});
-
-test("a signer can be corrected to an address another signer has, under their own name", async () => {
-  const { userId } = await createOwner();
-  const envelopeId = await createEnvelope({ userId });
-  // A couple with one inbox: Sam has signed, and Alex's invitation went to
-  // an old address.
-  await createSigner({
-    email: "lee.family@example.test",
-    envelopeId,
-    name: "Sam Lee",
-    status: "signed",
-  });
-  const alex = await createSigner({
-    email: "alex.old@example.test",
-    envelopeId,
-    name: "Alex Lee",
-    signOrder: 2,
-  });
-  const { sent, service } = recordingEmailService();
-
-  const result = await correct(
-    userId,
-    envelopeId,
-    alex.signerId,
-    { email: "Lee.Family@example.test" },
-    service,
-  );
-
-  assert.equal(result.invitationSent, true);
-  assert.equal(
-    (await readSigner(alex.signerId)).email,
-    "Lee.Family@example.test",
-  );
-  assert.equal(sent.length, 1);
-  assert.equal(sent[0]?.to, "Lee.Family@example.test");
-  // The new invitation says who it is for, beside Sam's in the one inbox.
-  assert.match(sent[0]?.subject ?? "", /^For Alex Lee: /);
-  assert.match(sent[0]?.textBody ?? "", /This link is for Alex Lee only\./);
-});
-
-test("a copy recipient's address is still refused", async () => {
-  const { userId } = await createOwner();
-  const envelopeId = await createEnvelope({ userId });
-  const signer = await createSigner({ envelopeId });
-
-  await database.query(
-    `
-      insert into signers (id, envelope_id, name, email, sign_order, status, role)
-      values ($1, $2, 'Office Copy', 'office@example.test', 501, 'pending', 'cc')
-    `,
-    [randomUUID(), envelopeId],
-  );
-
-  await assert.rejects(
-    correct(userId, envelopeId, signer.signerId, {
-      email: "office@example.test",
-      name: "Someone Else",
-    }),
-    (error: unknown) => {
-      assert.ok(error instanceof EnvelopeMutationError);
-      assert.equal(error.statusCode, 400);
-      assert.equal(error.message, duplicateCopyRecipientEmailMessage);
-      return true;
-    },
-  );
 });
 
 test("a signed or declined signer cannot be corrected", async () => {

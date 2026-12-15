@@ -29,19 +29,13 @@ import {
 import { type PrepareEnvelopeData } from "@/lib/envelopes";
 import {
   describeChoiceFieldProblem,
-  describeSelectionRule,
   findChoiceFieldProblem,
-  isGroupedCheckbox,
   labelTextToShow,
-  MAX_CHECKBOX_GROUP_BOXES,
   MAX_FIELD_OPTIONS,
   MAX_FIELD_OPTION_LENGTH,
   MAX_RADIO_GROUP_BUTTONS,
   optionsTextToShow,
   parseOptionLines,
-  selectionBounds,
-  selectionRuleNeedsAnswer,
-  type SelectionRule,
 } from "@/lib/field-choices";
 import { getInitials } from "@/lib/initials";
 import {
@@ -114,8 +108,6 @@ type LiveFieldSource = Array<{
   options?: string[];
   page: number;
   required: boolean;
-  selectionCount?: number;
-  selectionRule?: SelectionRule;
   signerId: string;
   type: PrepareFieldType;
   width: number;
@@ -159,19 +151,14 @@ type FieldToolButtonProps = {
 
 type FieldEditorProps = {
   field: PrepareField;
-  /**
-   * How many radio buttons or checkboxes share this field's group, itself
-   * included.
-   */
+  /** How many radio buttons share this field's group, itself included. */
   groupSize: number;
-  onAddCheckbox: () => void;
   onAddRadioButton: () => void;
   onDelete: () => void;
   onSetDateFormat: (dateFormat: DateFormat) => void;
   onSetLabel: (label: string | undefined) => void;
   onSetOptions: (options: string[]) => void;
   onSetRequired: (required: boolean) => void;
-  onSetSelection: (rule: SelectionRule, count: number) => void;
   onSignerChange: (signerId: string) => void;
   signers: readonly PrepareShellSigner[];
 };
@@ -296,21 +283,18 @@ function canBeOptional(type: PrepareFieldType) {
   );
 }
 
-/**
- * The fields that change together with this one: its radio button or
- * checkbox group, or itself.
- */
+/** The fields that change together with this one: its radio group, or itself. */
 function isSameChoice(field: PrepareField, other: PrepareField) {
   return (
     field.id === other.id ||
-    ((field.type === "radio" || field.type === "checkbox") &&
-      other.type === field.type &&
+    (field.type === "radio" &&
+      other.type === "radio" &&
       field.groupId !== undefined &&
       field.groupId === other.groupId)
   );
 }
 
-/** An id for a radio or checkbox group, or for a field added to one. */
+/** An id for a radio group, or for a button added to one. */
 function newLocalId() {
   return typeof window !== "undefined" &&
     "crypto" in window &&
@@ -352,8 +336,6 @@ function buildLiveFields(
     options: field.options ? [...field.options] : undefined,
     page: field.page,
     required: field.required,
-    selectionCount: field.selectionCount,
-    selectionRule: field.selectionRule,
     signerId: field.signerId,
     type: field.type,
     width: field.width,
@@ -403,20 +385,13 @@ function buildFieldRequest(fields: readonly PrepareField[]) {
   return {
     fields: fields.map((field) => ({
       dateFormat: field.type === "date" ? field.dateFormat : undefined,
-      groupId:
-        field.type === "radio" || field.type === "checkbox"
-          ? field.groupId
-          : undefined,
+      groupId: field.type === "radio" ? field.groupId : undefined,
       height: roundNormalized(field.height),
       id: field.id,
       label: field.label,
       options: field.type === "dropdown" ? (field.options ?? []) : undefined,
       page: field.page,
       required: field.required,
-      selectionCount: isGroupedCheckbox(field)
-        ? field.selectionCount
-        : undefined,
-      selectionRule: isGroupedCheckbox(field) ? field.selectionRule : undefined,
       signerId: field.signerId,
       type: field.type,
       width: roundNormalized(field.width),
@@ -624,8 +599,6 @@ function PrepareLiveShellContent({
     : 0;
   const fieldEditorActions = selectedField
     ? {
-        onAddCheckbox: () =>
-          addCheckboxToGroup(selectedField.id, setFields, setSelectedFieldId),
         onAddRadioButton: () =>
           addRadioButton(selectedField.id, setFields, setSelectedFieldId),
         onDelete: () =>
@@ -638,8 +611,6 @@ function PrepareLiveShellContent({
           updateField(selectedField.id, { options }, setFields),
         onSetRequired: (required: boolean) =>
           setFieldRequired(selectedField.id, required, setFields),
-        onSetSelection: (rule: SelectionRule, count: number) =>
-          setCheckboxSelection(selectedField.id, rule, count, setFields),
         onSignerChange: (signerId: string) => {
           setSelectedSignerId(signerId);
           reassignField(selectedField.id, signerId, setFields);
@@ -1818,21 +1789,17 @@ function SaveStatusIndicator({
 function FieldEditor({
   field,
   groupSize,
-  onAddCheckbox,
   onAddRadioButton,
   onDelete,
   onSetDateFormat,
   onSetLabel,
   onSetOptions,
   onSetRequired,
-  onSetSelection,
   onSignerChange,
   signers,
 }: FieldEditorProps) {
   const tool = getFieldTool(field.type);
-  const isCheckboxGroup = isGroupedCheckbox(field);
-  // A checkbox group's rule says whether an answer is needed.
-  const isOptionalField = canBeOptional(field.type) && !isCheckboxGroup;
+  const isOptionalField = canBeOptional(field.type);
   // What is being typed, kept as typed. The field itself holds the tidied
   // value, and saving hands that back; without a copy of its own the box
   // would lose a trailing space or an empty line in mid-thought. The editor
@@ -1853,24 +1820,6 @@ function FieldEditor({
   const editorId = useId();
   const optionsId = `${editorId}-options`;
   const labelId = `${editorId}-label`;
-  const selectionId = `${editorId}-selection`;
-  const selectionRule = field.selectionRule ?? "at_least";
-  const selectionCount = field.selectionCount ?? 1;
-  // Never offered more boxes than the group has, but the saved number
-  // stays listed after a box is deleted, so the sender sees it.
-  const countChoices = Array.from(
-    {
-      length: Math.min(
-        MAX_CHECKBOX_GROUP_BOXES,
-        Math.max(groupSize, selectionCount),
-      ),
-    },
-    (_, index) => index + 1,
-  );
-  const selectionTooHigh =
-    isCheckboxGroup &&
-    selectionRule !== "at_most" &&
-    selectionBounds(selectionRule, selectionCount, groupSize).min > groupSize;
 
   return (
     <section aria-label="Field settings" role="region">
@@ -1991,90 +1940,6 @@ function FieldEditor({
             >
               + Add a button to this group
             </button>
-          </div>
-        ) : null}
-
-        {field.type === "checkbox" && isCheckboxGroup ? (
-          <div>
-            <label
-              className="block px-1 text-[0.8125rem] font-semibold text-(--secondary)"
-              htmlFor={selectionId}
-            >
-              The signer ticks
-            </label>
-            <div className="mt-2 flex gap-2">
-              <select
-                aria-describedby={`${selectionId}-help`}
-                className="field-input min-w-0 flex-1"
-                id={selectionId}
-                onChange={(event) =>
-                  onSetSelection(
-                    event.target.value as SelectionRule,
-                    selectionCount,
-                  )
-                }
-                value={selectionRule}
-              >
-                <option value="at_least">At least</option>
-                <option value="at_most">At most</option>
-                <option value="exactly">Exactly</option>
-                <option value="all">Every box</option>
-              </select>
-              {selectionRule === "all" ? null : (
-                <select
-                  aria-label="Number of boxes"
-                  className="field-input w-20"
-                  onChange={(event) =>
-                    onSetSelection(selectionRule, Number(event.target.value))
-                  }
-                  value={selectionCount}
-                >
-                  {countChoices.map((count) => (
-                    <option key={count} value={count}>
-                      {count}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-            <p
-              className={`mt-1.5 px-1 text-xs leading-5 ${
-                groupSize < 2 || selectionTooHigh
-                  ? "font-semibold text-(--warning)"
-                  : "text-(--tertiary)"
-              }`}
-              id={`${selectionId}-help`}
-            >
-              {groupSize < 2
-                ? "A checkbox group needs at least one more box."
-                : selectionTooHigh
-                  ? `This group has only ${String(groupSize)} boxes. Add boxes, or lower the number.`
-                  : `${String(groupSize)} boxes in this group. ${describeSelectionRule(selectionRule, selectionCount)}.`}
-            </p>
-            <button
-              className="btn-quiet mt-2 w-full"
-              disabled={groupSize >= MAX_CHECKBOX_GROUP_BOXES}
-              onClick={onAddCheckbox}
-              type="button"
-            >
-              + Add a box to this group
-            </button>
-          </div>
-        ) : null}
-
-        {field.type === "checkbox" && !isCheckboxGroup ? (
-          <div>
-            <button
-              className="btn-quiet w-full"
-              onClick={onAddCheckbox}
-              type="button"
-            >
-              + Add a box to make a group
-            </button>
-            <p className="mt-1.5 px-1 text-xs leading-5 text-(--tertiary)">
-              In a group, the signer ticks at least, at most or exactly a number
-              of boxes, or every box.
-            </p>
           </div>
         ) : null}
 
@@ -2298,90 +2163,6 @@ function setDateFormat(
   );
 }
 
-/**
- * Adds a checkbox just below this one, in the same group. A checkbox on its
- * own starts a group, asking for at least one ticked box.
- */
-function addCheckboxToGroup(
-  fieldId: string,
-  setFields: Dispatch<SetStateAction<PrepareField[]>>,
-  setSelectedFieldId: Dispatch<SetStateAction<string | null>>,
-) {
-  const nextId = newLocalId();
-  const newGroupId = newLocalId();
-
-  setFields((currentFields) => {
-    const found = currentFields.find((field) => field.id === fieldId);
-
-    if (
-      !found ||
-      found.type !== "checkbox" ||
-      currentFields.some((field) => field.id === nextId)
-    ) {
-      return currentFields;
-    }
-
-    const source: PrepareField = found.groupId
-      ? found
-      : {
-          ...found,
-          groupId: newGroupId,
-          required: true,
-          selectionCount: 1,
-          selectionRule: "at_least",
-        };
-    const group = currentFields.filter((field) => isSameChoice(found, field));
-
-    if (group.length >= MAX_CHECKBOX_GROUP_BOXES) {
-      return currentFields;
-    }
-
-    // Below the lowest box of the group on this page, or as low as the page
-    // allows.
-    const lowest = group
-      .filter((field) => field.page === source.page)
-      .reduce((bottom, field) => Math.max(bottom, field.y), source.y);
-
-    return [
-      ...currentFields.map((field) => (field.id === fieldId ? source : field)),
-      {
-        ...source,
-        id: nextId,
-        label: undefined,
-        y: Math.min(1 - source.height, lowest + source.height * 1.6),
-      },
-    ];
-  });
-  setSelectedFieldId(nextId);
-}
-
-/** Sets how many boxes of this checkbox's group the signer must tick. */
-function setCheckboxSelection(
-  fieldId: string,
-  rule: SelectionRule,
-  count: number,
-  setFields: Dispatch<SetStateAction<PrepareField[]>>,
-) {
-  setFields((currentFields) => {
-    const target = currentFields.find((field) => field.id === fieldId);
-
-    if (!target || !isGroupedCheckbox(target)) {
-      return currentFields;
-    }
-
-    return currentFields.map((field) =>
-      isSameChoice(target, field)
-        ? {
-            ...field,
-            required: selectionRuleNeedsAnswer(rule),
-            selectionCount: rule === "all" ? undefined : count,
-            selectionRule: rule,
-          }
-        : field,
-    );
-  });
-}
-
 /** Adds a radio button just below this one, in the same group. */
 function addRadioButton(
   fieldId: string,
@@ -2510,31 +2291,9 @@ function deleteField(
   setFields: Dispatch<SetStateAction<PrepareField[]>>,
   setSelectedFieldId: Dispatch<SetStateAction<string | null>>,
 ) {
-  setFields((currentFields) => {
-    const remaining = currentFields.filter((field) => field.id !== fieldId);
-    const deleted = currentFields.find((field) => field.id === fieldId);
-
-    if (!deleted || !isGroupedCheckbox(deleted)) {
-      return remaining;
-    }
-
-    // The last box of a checkbox group goes back to being a checkbox of its
-    // own.
-    const group = remaining.filter((field) => isSameChoice(deleted, field));
-
-    return group.length === 1
-      ? remaining.map((field) =>
-          field.id === group[0]!.id
-            ? {
-                ...field,
-                groupId: undefined,
-                selectionCount: undefined,
-                selectionRule: undefined,
-              }
-            : field,
-        )
-      : remaining;
-  });
+  setFields((currentFields) =>
+    currentFields.filter((field) => field.id !== fieldId),
+  );
   setSelectedFieldId(null);
 }
 

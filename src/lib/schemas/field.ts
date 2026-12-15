@@ -1,13 +1,10 @@
 import { z } from "zod";
 
 import {
-  MAX_CHECKBOX_GROUP_BOXES,
   MAX_FIELD_OPTION_LENGTH,
   MAX_FIELD_OPTIONS,
   MAX_NUMBER_ENTRY_LENGTH,
   MAX_RADIO_GROUP_BUTTONS,
-  selectionRuleNeedsAnswer,
-  selectionRules,
 } from "../field-choices.ts";
 import { dateFormats } from "../signing-date.ts";
 import {
@@ -66,19 +63,8 @@ export const fieldPlacementSchema = z
     // The choices of a dropdown. A draft may hold fewer than two while the
     // sender is still typing them; sending checks for that.
     options: z.array(fieldOptionSchema).max(MAX_FIELD_OPTIONS).optional(),
-    // The group a radio button belongs to (the signer picks one per group),
-    // or a checkbox (the signer ticks as many as the group's rule asks).
+    // The group a radio button belongs to. The signer picks one per group.
     groupId: z.string().trim().min(1).max(64).optional(),
-    // How many boxes of a checkbox group must be ticked: at least, at most
-    // or exactly selectionCount of them, or all of them. Grouped checkboxes
-    // only, and the same on every box of the group.
-    selectionRule: z.enum(selectionRules).optional(),
-    selectionCount: z
-      .number()
-      .int()
-      .min(1)
-      .max(MAX_CHECKBOX_GROUP_BOXES)
-      .optional(),
     // What a date field stamps. Left out, it stamps the day.
     dateFormat: z.enum(dateFormats).optional(),
   })
@@ -118,77 +104,14 @@ export const fieldPlacementSchema = z
       });
     }
 
-    if (field.type === "radio" && field.groupId === undefined) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: "A radio button must belong to a group",
-        path: ["groupId"],
-      });
-    }
-
-    if (
-      field.groupId !== undefined &&
-      field.type !== "radio" &&
-      field.type !== "checkbox"
-    ) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: "Only radio buttons and checkboxes belong to a group",
-        path: ["groupId"],
-      });
-    }
-
-    const isGroupedCheckbox =
-      field.type === "checkbox" && field.groupId !== undefined;
-
-    if (isGroupedCheckbox !== (field.selectionRule !== undefined)) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: isGroupedCheckbox
-          ? "A checkbox group needs a selection rule"
-          : "Only grouped checkboxes have a selection rule",
-        path: ["selectionRule"],
-      });
-    }
-
-    if (
-      field.selectionRule !== undefined &&
-      (field.selectionRule === "all") !== (field.selectionCount === undefined)
-    ) {
+    if ((field.type === "radio") !== (field.groupId !== undefined)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message:
-          field.selectionRule === "all"
-            ? "A checkbox group whose every box must be ticked has no selection count"
-            : "A checkbox group needs a selection count",
-        path: ["selectionCount"],
-      });
-    }
-
-    if (
-      field.selectionRule === undefined &&
-      field.selectionCount !== undefined
-    ) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: "Only grouped checkboxes have a selection count",
-        path: ["selectionCount"],
-      });
-    }
-
-    // A grouped checkbox is required exactly when its group's rule needs at
-    // least one ticked box, so the two can never disagree.
-    if (
-      field.selectionRule !== undefined &&
-      field.required !== selectionRuleNeedsAnswer(field.selectionRule)
-    ) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message:
-          field.selectionRule === "at_most"
-            ? 'The boxes of an "at most" checkbox group are optional'
-            : "The boxes of this checkbox group are required",
-        path: ["required"],
+          field.type === "radio"
+            ? "A radio button must belong to a group"
+            : "Only radio buttons belong to a group",
+        path: ["groupId"],
       });
     }
 
@@ -217,57 +140,33 @@ export const fieldPlacementSchema = z
     }
   });
 
-// The buttons of one radio group, and the boxes of one checkbox group, are
-// answered together, so they must agree on who answers them, on whether an
-// answer is needed and, for checkboxes, on the group's rule.
+// The buttons of one radio group are answered together, so they must agree
+// on who answers them and on whether an answer is needed.
 export const fieldPlacementListSchema = z
   .array(fieldPlacementSchema)
   .superRefine((fields, ctx) => {
     const groups = new Map<
       string,
-      {
-        count: number;
-        required: boolean;
-        selectionCount: number | undefined;
-        selectionRule: string | undefined;
-        signerId: string;
-        type: string;
-      }
+      { count: number; required: boolean; signerId: string }
     >();
 
     fields.forEach((field, index) => {
-      if (
-        (field.type !== "radio" && field.type !== "checkbox") ||
-        field.groupId === undefined
-      ) {
+      if (field.type !== "radio" || field.groupId === undefined) {
         return;
       }
 
-      const isRadio = field.type === "radio";
       const group = groups.get(field.groupId);
 
       if (!group) {
         groups.set(field.groupId, {
           count: 1,
           required: field.required,
-          selectionCount: field.selectionCount,
-          selectionRule: field.selectionRule,
           signerId: field.signerId,
-          type: field.type,
         });
         return;
       }
 
       group.count += 1;
-
-      if (group.type !== field.type) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: "A group holds either radio buttons or checkboxes, not both",
-          path: [index, "groupId"],
-        });
-        return;
-      }
 
       if (
         group.signerId !== field.signerId ||
@@ -275,36 +174,16 @@ export const fieldPlacementListSchema = z
       ) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          message: isRadio
-            ? "The buttons in a radio group must have the same signer and be required or optional together"
-            : "The boxes in a checkbox group must have the same signer and be required or optional together",
+          message:
+            "The buttons in a radio group must have the same signer and be required or optional together",
           path: [index, "groupId"],
         });
       }
 
-      if (
-        !isRadio &&
-        (group.selectionRule !== field.selectionRule ||
-          group.selectionCount !== field.selectionCount)
-      ) {
+      if (group.count === MAX_RADIO_GROUP_BUTTONS + 1) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          message:
-            "The boxes in a checkbox group must have the same selection rule and count",
-          path: [index, "selectionRule"],
-        });
-      }
-
-      const limit = isRadio
-        ? MAX_RADIO_GROUP_BUTTONS
-        : MAX_CHECKBOX_GROUP_BOXES;
-
-      if (group.count === limit + 1) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: isRadio
-            ? `A radio group can have at most ${String(MAX_RADIO_GROUP_BUTTONS)} buttons`
-            : `A checkbox group can have at most ${String(MAX_CHECKBOX_GROUP_BOXES)} boxes`,
+          message: `A radio group can have at most ${String(MAX_RADIO_GROUP_BUTTONS)} buttons`,
           path: [index, "groupId"],
         });
       }
@@ -410,7 +289,6 @@ export const signingFieldSubmissionSchema = z.union([
 export const signingSubmissionSchema = z.object({
   clientTimezoneOffsetMinutes: z.number().int().min(-840).max(840),
   fields: z.array(signingFieldSubmissionSchema),
-  rememberSignatureFieldId: idSchema.optional(),
   // Part 11 envelopes: both parts of the signer's electronic signature,
   // given again for this signature (21 CFR 11.200(a)), and their confirmation
   // of what it means.

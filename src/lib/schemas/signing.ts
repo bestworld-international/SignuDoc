@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-import { selectionRules } from "../field-choices.ts";
 import { signatureMeanings } from "../types/domain.ts";
 import { envelopePageSchema } from "./envelope.ts";
 import { fieldInputMethodSchema, fieldTypeSchema } from "./field.ts";
@@ -27,7 +26,7 @@ export const signingUnavailableStateSchema = z.enum([
 const signingFieldBaseSchema = z.object({
   /** What a date field stamps. Left out, the day. */
   dateFormat: z.enum(dateFormats).optional(),
-  /** The group a radio button or a checkbox belongs to. */
+  /** The group a radio button belongs to. */
   groupId: z.string().trim().min(1).optional(),
   height: normalizedSizeSchema,
   id: idSchema,
@@ -36,9 +35,6 @@ const signingFieldBaseSchema = z.object({
   options: z.array(z.string().trim().min(1)).optional(),
   page: z.number().int().positive(),
   required: z.boolean(),
-  /** How many boxes of a checkbox group must be ticked. */
-  selectionCount: z.number().int().positive().optional(),
-  selectionRule: z.enum(selectionRules).optional(),
   signerId: idSchema,
   type: fieldTypeSchema,
   width: normalizedSizeSchema,
@@ -60,12 +56,6 @@ export const signingVisibleFieldSchema = signingFieldBaseSchema.extend({
 });
 
 export const signingDisclosureSchema = z.object({
-  /**
-   * The install asks for the agreement in the Finish dialog instead of
-   * before the document opens. The page still asks first for approvers,
-   * Part 11 envelopes and certificate signatures.
-   */
-  atFinish: z.boolean().default(false),
   sections: z.array(
     z.object({
       // Empty when the section is a plain paragraph with no heading.

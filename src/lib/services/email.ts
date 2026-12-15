@@ -14,21 +14,27 @@ import {
 } from "../utils/env.ts";
 import { buildEmailAddresses, type EmailAddresses } from "./email-addresses.ts";
 import { CAPTURED_MESSAGE_ID_PREFIX } from "./captured-email.ts";
-import { createSmtpEmailService, type SmtpTransport } from "./email-smtp.ts";
 import {
   assertServiceConfig,
   ServiceConfigurationError,
 } from "./service-config.ts";
 
+
 // The addresses mail is sent from and replied to are not needed here: they
 // come from RESEND_FROM_EMAIL and SUPPORT_EMAIL when those are set, and from
 // the install's settings otherwise, and are looked up when a message is sent.
 const EMAIL_ENV_KEYS = ["RESEND_API_KEY"] as const;
-
+const SENDGRID_ENV_KEYS = ["SENDGRID_API_KEY", "SENDGRID_API_URL"] as const;
 const DEFAULT_CAPTURE_DIR = ".data/outbox";
 const DEFAULT_CAPTURE_SENDER_ADDRESS = "dev@signudoc.localhost";
 
-export type EmailDriver = "capture" | "resend" | "smtp";
+
+/**
+ * Extending the support for sendgrid besides the present
+ * capture and resend.
+ */
+export type EmailDriver = "capture" | "resend" | "sendgrid";
+export type SendGridFetch = typeof fetch;
 
 export type EmailAttachment = {
   content: Uint8Array;
@@ -39,18 +45,16 @@ export type EmailAttachment = {
 /**
  * Resend accepts up to 40 MB per message once attachments are base64
  * encoded, which makes them a third larger. Above this the message goes out
- * with links only. A driver with a smaller limit says so through
- * EmailService.maxAttachmentBytes.
+ * with links only.
  */
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
 export function fitsAsAttachments(
   attachments: readonly EmailAttachment[],
-  maxBytes: number = MAX_ATTACHMENT_BYTES,
 ): boolean {
   return (
     attachments.reduce((total, item) => total + item.content.byteLength, 0) <=
-    maxBytes
+    MAX_ATTACHMENT_BYTES
   );
 }
 
@@ -80,8 +84,8 @@ type CreateEmailServiceOptions = {
   /** Replaced in tests, where there is no database to read settings from. */
   resolveAddresses?: () => Promise<EmailAddresses>;
   resendClient?: Resend;
-  /** Replaced in tests: the SMTP transport used with EMAIL_DRIVER=smtp. */
-  smtpTransport?: SmtpTransport;
+  /** Replaced in tests so SendGrid HTTP calls do not hit the network. */
+  sendgridFetch?: SendGridFetch;
   /** Replaced in tests, so that they do not really wait. */
   wait?: (milliseconds: number) => Promise<void>;
 };
@@ -95,6 +99,35 @@ type ResendResult = {
   error: { name: string } | null;
   headers: Record<string, string> | null;
 };
+
+/**
+ * Helper function to enforce HTTPS encryption in transit and
+ * to make sure the signer email contents can never accidentally
+ * be transmitted over unencrypted `http://` in production.
+ */
+function resolveSendGridApiUrl(env: EnvSource): string {
+  const configuredUrl = readEnv(env, "SENDGRID_API_URL")!;
+  let parsed: URL;
+
+  try {
+    parsed = new URL(configuredUrl);
+  } catch {
+    throw new Error("SENDGRID_API_URL must be a valid URL.");
+  }
+
+  const isLocal =
+    parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
+  
+  if (env.NODE_ENV === "production" && isLocal) {
+    throw new Error("SENDGRID_API_URL cannot point to localhost in production.");
+  }
+
+  if (parsed.protocol !== "https:" && !(isLocal && parsed.protocol === "http:")) {
+    throw new Error("SENDGRID_API_URL must use https:// (or http:// on localhost).");
+  }
+
+  return parsed.toString();
+}
 
 function rateLimitWaitMs(headers: Record<string, string> | null): number {
   const seconds = Number(headers?.["retry-after"]);
@@ -188,11 +221,6 @@ function buildResendPayload(
 }
 
 export interface EmailService {
-  /**
-   * The most attachment bytes one message may carry, when the driver's limit
-   * is below MAX_ATTACHMENT_BYTES. Larger copies go out with links only.
-   */
-  readonly maxAttachmentBytes?: number;
   send(
     message: TransactionalEmailMessage,
     options?: EmailSendOptions,
@@ -207,24 +235,18 @@ export function resolveEmailDriver(env: EnvSource = process.env): EmailDriver {
   const configuredDriver = env.EMAIL_DRIVER?.trim().toLowerCase();
 
   if (!configuredDriver) {
-    // An SMTP server named without a driver means that server is meant,
-    // unless Resend is set up too: then Resend stays the driver, and SMTP
-    // takes over only when EMAIL_DRIVER=smtp says so.
-    return readEnv(env, "SMTP_HOST") && !readEnv(env, "RESEND_API_KEY")
-      ? "smtp"
-      : "resend";
+    return "resend";
   }
 
-  if (
-    configuredDriver === "capture" ||
-    configuredDriver === "resend" ||
-    configuredDriver === "smtp"
+  if (configuredDriver === "capture" || 
+      configuredDriver === "resend" ||
+      configuredDriver === "sendgrid"
   ) {
     return configuredDriver;
   }
 
   throw new Error(
-    `Unknown EMAIL_DRIVER "${configuredDriver}". Use "resend", "smtp" or "capture".`,
+    `Unknown EMAIL_DRIVER "${configuredDriver}". Use "resend" or "capture" or "sendgrid".`,
   );
 }
 
@@ -338,16 +360,195 @@ function createCaptureEmailService(
   };
 }
 
+/**
+ * The added the Sendgrid payload builder
+ */
+function buildSendGridPayload(
+  message: TransactionalEmailMessage,
+  config: EmailAddresses,
+  options?: EmailSendOptions,
+) {
+  const replyTo = message.replyTo ?? config.supportAddress ?? undefined;
+
+  return {
+    ...(message.attachments?.length
+      ? {
+          attachments: message.attachments.map((attachment) => ({
+            content: Buffer.from(
+              attachment.content.buffer,
+              attachment.content.byteOffset,
+              attachment.content.byteLength,
+            ).toString("base64"),
+            disposition: "attachment",
+            filename: attachment.filename,
+            type: attachment.contentType,
+          })),
+        }
+      : {}),
+    categories: [message.template],
+    content: [
+      { type: "text/plain", value: message.textBody },
+      ...(message.htmlBody
+        ? [{ type: "text/html", value: message.htmlBody }]
+        : []),
+    ],
+    from: parseSendGridAddress(config.senderAddress),
+    personalizations: [
+      {
+        custom_args: {
+          template: message.template,
+          ...(options?.idempotencyKey
+            ? { idempotency_key: options.idempotencyKey }
+            : {}),
+        },
+        subject: message.subject.replace(/[\r\n\0]+/g, " ").trim(),
+        to: [parseSendGridAddress(message.to)],
+      },
+    ],
+    ...(replyTo ? { reply_to: parseSendGridAddress(replyTo) } : {}),
+  };
+}
+
+function parseSendGridAddress(raw: string): { email: string; name?: string} {
+  const sanitized = raw.replace(/[\r\n\0]+/g, " ").trim();
+  const match = sanitized.match(/^(?:"?([^"]*)"?\s*)?<([^>]+)>$/);
+  if (match) {
+    const [, name, email] = match;
+    const cleanName = name?.replace(/[\r\n\0]+/g, " ").trim();
+    const cleanEmail = email.replace(/[\r\n\0]+/g, " ").trim();
+    return cleanName ? { email: cleanEmail, name: cleanName } : { email: cleanEmail };
+  }
+  return { email: sanitized };
+}
+
+function getSendGridErrorMessage(rawBody: string, status: number): string {
+  try {
+    const parsed = JSON.parse(rawBody) as {
+      errors?: Array<{ message?: string }>;
+    };
+    const first = parsed.errors?.[0]?.message;
+    if (typeof first === "string" && first.length > 0) {
+      return first;
+    }
+  } catch {
+    // Fall back to HTTP status message when body is not JSON.
+  }
+
+  return `SendGrid delivery failed (${status}).`;
+}
+
+
+function createSendGridEmailService(
+  env: EnvSource,
+  resolveAddresses: () => Promise<EmailAddresses>,
+  fetchFn: SendGridFetch,
+  wait: (milliseconds: number) => Promise<void>,
+): EmailService {
+  assertServiceConfig("email", SENDGRID_ENV_KEYS, env);
+  const apiKey = readEnv(env, "SENDGRID_API_KEY")!;
+  const sendgridApiUrl = readEnv(env, "SENDGRID_API_URL") ?? "https://sendgrid.com";
+
+  // ensure the encryption is implemented in production environment
+  const parsedUrl = new URL(sendgridApiUrl);
+  const isLocal =
+    parsedUrl.hostname === "localhost" || parsedUrl.hostname === "127.0.0.1";
+  
+  if (parsedUrl.protocol !== "https:" && !(isLocal && parsedUrl.protocol === "http:")) {
+    throw new Error("SENDGRID_API_URL must use https:// (or http:// on localhost)");
+  }
+
+  async function dispatch(
+    message: TransactionalEmailMessage,
+    config: EmailAddresses,
+    options?: EmailSendOptions,
+  ): Promise<EmailDeliveryResult> {
+
+    // add the 20 MB attachment fallback, if the size of a file
+    // is too big, send link instead, follow default signudoc
+    // behavior.
+    const attachmentBytes = message.attachments?.reduce(
+      (total, item) => total + item.content.byteLength,
+      0,
+    ) ?? 0;
+    const safeMessage = attachmentBytes > 20 * 1024 * 1024
+      ? { ...message, attachments: undefined } : message;
+    const payload = buildSendGridPayload(safeMessage, config, options);
+
+    for (let attempt = 0; ; attempt += 1) {
+      const response = await fetchFn(sendgridApiUrl, {
+        body: JSON.stringify(payload),
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        method: "POST",
+        signal: AbortSignal.timeout(15_000)
+      });
+
+      if (response.status === 429 && attempt < RATE_LIMIT_RETRIES) {
+        const retryAfter = response.headers.get("retry-after");
+        await wait(
+          rateLimitWaitMs(retryAfter ? { "retry-after": retryAfter } : null),
+        );
+        continue;
+      }
+
+      if (!response.ok) {
+        const rawBody = await response.text().catch(() => "");
+        throw new Error(getSendGridErrorMessage(rawBody, response.status));
+      }
+
+      const messageId = response.headers.get("x-message-id") ?? undefined;
+      return {
+        accepted: [message.to],
+        ...(messageId ? { messageId } : {}),
+        rejected: [],
+      };
+    }
+  }
+
+  return {
+    async send(message, options) {
+      const config = await resolveAddresses();
+      return dispatch(message, config, options);
+    },
+
+    async sendBatch(messages, options) {
+      if (messages.length === 0) {
+        return [];
+      }
+
+      const config = await resolveAddresses();
+      const results: EmailDeliveryResult[] = [];
+
+      for (const message of messages) {
+        if (message.attachments?.length) {
+          throw new Error("Attachments are not supported in sendBatch.");
+        }
+        results.push(await dispatch(message, config, options));
+      }
+
+      return results;
+    },
+  };
+}
+
+
 /** The addresses this install sends from, as configured right now. */
 export async function resolveEmailAddresses(
   env: EnvSource = process.env,
 ): Promise<EmailAddresses> {
   const settings = await getSettings(env);
+  const driver = resolveEmailDriver(env);
+  if (driver === "capture" && isCaptureEmailDriverAllowed(env)) {
+    return buildEmailAddresses(settings, DEFAULT_CAPTURE_SENDER_ADDRESS);
+  }
 
-  return resolveEmailDriver(env) === "capture" &&
-    isCaptureEmailDriverAllowed(env)
-    ? buildEmailAddresses(settings, DEFAULT_CAPTURE_SENDER_ADDRESS)
-    : buildEmailAddresses(settings);
+  const sendgridFromEmail =
+    driver === "sendgrid" ? readEnv(env, "SENDGRID_FROM_EMAIL") : undefined;
+
+  return buildEmailAddresses(settings, sendgridFromEmail);
+
 }
 
 /** What a sender is told when an action needs email and none is connected. */
@@ -395,16 +596,6 @@ export function createLazyEmailService(
   const resolve = () => (service ??= create());
 
   return {
-    // The driver's attachment limit, read through to the real service. Left
-    // undefined while no provider is set up, so that reading it never fails
-    // where the send itself would report the missing setting.
-    get maxAttachmentBytes() {
-      try {
-        return resolve().maxAttachmentBytes;
-      } catch {
-        return undefined;
-      }
-    },
     send: async (message, options) => resolve().send(message, options),
     sendBatch: async (messages, options) =>
       resolve().sendBatch(messages, options),
@@ -415,20 +606,23 @@ export function createEmailService({
   env = process.env,
   resolveAddresses = () => resolveEmailAddresses(env),
   resendClient,
-  smtpTransport,
+  sendgridFetch = fetch,
   wait = waitFor,
 }: CreateEmailServiceOptions = {}): EmailService {
-  if (!resendClient && resolveEmailDriver(env) === "capture") {
+  const driver = resolveEmailDriver(env);
+
+  if (driver === "capture") {
     return createCaptureEmailService(env, resolveAddresses);
   }
 
-  if (smtpTransport || (!resendClient && resolveEmailDriver(env) === "smtp")) {
-    return createSmtpEmailService({
-      env,
-      resolveAddresses,
-      transport: smtpTransport,
-      wait,
-    });
+  if (driver === "sendgrid") {
+    return createSendGridEmailService(env, resolveAddresses,
+          sendgridFetch, wait
+    );
+  }
+
+  if (!resendClient && resolveEmailDriver(env) === "capture") {
+    return createCaptureEmailService(env, resolveAddresses);
   }
 
   if (!resendClient) {

@@ -3,16 +3,12 @@ import test from "node:test";
 
 import {
   countAnswerableFields,
-  describeCheckboxGroupProblem,
   describeChoiceFieldProblem,
   describeEntryProblem,
-  describeSelectionRule,
   DROPDOWN_ENTRY_MESSAGE,
   findChoiceFieldProblem,
   isNumberEntry,
-  judgeCheckboxGroups,
   judgeRadioGroups,
-  selectionBounds,
   labelTextToShow,
   MAX_FIELD_OPTIONS,
   NUMBER_ENTRY_MESSAGE,
@@ -265,156 +261,4 @@ test("radio buttons are judged a group at a time", () => {
   assert.equal(judge("a1", "b1", "b2"), "too_many");
   // Too many wins over missing: it is the one that cannot be a mistake.
   assert.equal(judge("b1", "b2"), "too_many");
-});
-
-test("a checkbox group's rule sets how few and how many boxes may be ticked", () => {
-  assert.deepEqual(selectionBounds("at_least", 1, 4), { max: 4, min: 1 });
-  assert.deepEqual(selectionBounds("at_most", 5, 8), { max: 5, min: 0 });
-  assert.deepEqual(selectionBounds("exactly", 2, 4), { max: 2, min: 2 });
-  assert.deepEqual(selectionBounds("all", undefined, 3), { max: 3, min: 3 });
-
-  assert.equal(describeSelectionRule("at_least", 1), "Tick at least 1 box");
-  assert.equal(describeSelectionRule("at_most", 5), "Tick at most 5 boxes");
-  assert.equal(describeSelectionRule("exactly", 2), "Tick exactly 2 boxes");
-  assert.equal(describeSelectionRule("all", null), "Tick every box");
-});
-
-test("a checkbox group needs company and a rule it can meet", () => {
-  const signerId = "signer-1";
-  const box = (
-    groupId: string,
-    selectionRule: "all" | "at_least" | "at_most" | "exactly",
-    selectionCount?: number,
-  ) => ({
-    groupId,
-    required: selectionRule !== "at_most",
-    selectionCount,
-    selectionRule,
-    signerId,
-    type: "checkbox",
-  });
-
-  // A checkbox on its own, without a group, is as it always was.
-  assert.equal(
-    findChoiceFieldProblem([{ required: true, signerId, type: "checkbox" }]),
-    null,
-  );
-  assert.deepEqual(findChoiceFieldProblem([box("g1", "at_least", 1)]), {
-    kind: "checkbox_group_size",
-    signerId,
-  });
-  assert.deepEqual(
-    findChoiceFieldProblem([box("g1", "exactly", 3), box("g1", "exactly", 3)]),
-    { kind: "checkbox_group_rule", signerId },
-  );
-  assert.deepEqual(
-    findChoiceFieldProblem([
-      box("g1", "at_least", 3),
-      box("g1", "at_least", 3),
-    ]),
-    { kind: "checkbox_group_rule", signerId },
-  );
-  // "At most" more boxes than there are is always met.
-  assert.equal(
-    findChoiceFieldProblem([box("g1", "at_most", 5), box("g1", "at_most", 5)]),
-    null,
-  );
-  assert.equal(
-    findChoiceFieldProblem([box("g1", "all"), box("g1", "all")]),
-    null,
-  );
-  assert.match(
-    describeChoiceFieldProblem(
-      { kind: "checkbox_group_size", signerId },
-      "Riley",
-    ),
-    /checkbox group for Riley has only one box/,
-  );
-});
-
-test("a group of checkboxes counts as one thing to do", () => {
-  const signerId = "signer-1";
-
-  assert.equal(
-    countAnswerableFields(
-      [
-        { groupId: "g1", type: "checkbox" },
-        { groupId: "g1", type: "checkbox" },
-        { groupId: "g1", type: "checkbox" },
-        { type: "checkbox" },
-        { type: "checkbox" },
-      ].map((field) => ({ ...field, required: true, signerId })),
-      () => true,
-    ),
-    3,
-  );
-});
-
-test("checkbox groups are judged a group at a time, against their rules", () => {
-  const box = (
-    id: string,
-    groupId: string,
-    selectionRule: "all" | "at_least" | "at_most" | "exactly",
-    selectionCount?: number,
-  ) => ({
-    groupId,
-    id,
-    required: selectionRule !== "at_most",
-    selectionCount,
-    selectionRule,
-    signerId: "signer-1",
-    type: "checkbox",
-  });
-  const fields = [
-    box("a1", "a", "at_least", 1),
-    box("a2", "a", "at_least", 1),
-    box("b1", "b", "at_most", 1),
-    box("b2", "b", "at_most", 1),
-    box("c1", "c", "all"),
-    box("c2", "c", "all"),
-    // A checkbox of its own is not judged here.
-    { id: "lone", required: true, signerId: "signer-1", type: "checkbox" },
-  ];
-  const judge = (ticked: string[]) =>
-    judgeCheckboxGroups(fields, (field) => ticked.includes(field.id));
-
-  assert.equal(judge(["a1", "c1", "c2"]), null);
-  assert.equal(judge(["a1", "a2", "b2", "c1", "c2"]), null);
-  assert.deepEqual(judge(["c1", "c2"]), {
-    groupId: "a",
-    kind: "too_few",
-    selectionCount: 1,
-    selectionRule: "at_least",
-  });
-  assert.deepEqual(judge(["a1", "b1", "b2", "c1", "c2"]), {
-    groupId: "b",
-    kind: "too_many",
-    selectionCount: 1,
-    selectionRule: "at_most",
-  });
-  assert.equal(judge(["a1", "c1"])?.groupId, "c");
-  // An overfilled group is reported even while an earlier one is unanswered.
-  assert.equal(judge(["b1", "b2", "c1", "c2"])?.kind, "too_many");
-
-  const exact = [
-    box("x1", "x", "exactly", 2),
-    box("x2", "x", "exactly", 2),
-    box("x3", "x", "exactly", 2),
-  ];
-  const judgeExact = (ticked: string[]) =>
-    judgeCheckboxGroups(exact, (field) => ticked.includes(field.id))?.kind ??
-    null;
-
-  assert.equal(judgeExact(["x1"]), "too_few");
-  assert.equal(judgeExact(["x1", "x3"]), null);
-  assert.equal(judgeExact(["x1", "x2", "x3"]), "too_many");
-  assert.equal(
-    describeCheckboxGroupProblem({
-      groupId: "x",
-      kind: "too_many",
-      selectionCount: 2,
-      selectionRule: "exactly",
-    }),
-    "Tick exactly 2 boxes in each checkbox group.",
-  );
 });

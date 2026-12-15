@@ -29,7 +29,6 @@ import {
   buildCadesSignature,
   createSelfSignedSealIdentity,
   fillSealSignature,
-  isReadableCertificatePem,
   prepareSealedPdf,
   requestDocumentTimestamp,
   saveSealedPdf,
@@ -174,7 +173,7 @@ async function identityFromDatabase(
     if (row) {
       const privateKeyPem = decryptPrivateKey(row.encryptedPrivateKey, key);
 
-      if (privateKeyPem && isReadableCertificatePem(row.certificatePem)) {
+      if (privateKeyPem) {
         return {
           identity: {
             certificateChainPem: [row.certificatePem],
@@ -185,9 +184,7 @@ async function identityFromDatabase(
       }
 
       console.warn(
-        privateKeyPem
-          ? "[seal] The stored seal certificate cannot be read; making a new one."
-          : "[seal] The stored seal key cannot be read with the current auth secret; making a new one.",
+        "[seal] The stored seal key cannot be read with the current auth secret; making a new one.",
       );
     }
 

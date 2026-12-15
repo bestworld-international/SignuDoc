@@ -10,10 +10,7 @@ import {
   describeEmailProblem,
   describeNameProblem,
 } from "@/lib/recipient-validation";
-import {
-  duplicateSignerEmailMessage,
-  signerIdentityKey,
-} from "@/lib/schemas/signer";
+import { duplicateSignerEmailMessage } from "@/lib/schemas/signer";
 import type { UseTemplateData } from "@/lib/templates";
 
 type UseTemplateShellProps = {
@@ -34,38 +31,20 @@ type PersonErrors = {
 
 const genericError = "Something went wrong. Please try again.";
 
-function findErrors(
-  people: readonly Person[],
-  roles: readonly { name: string; step?: number }[],
-): PersonErrors[] {
-  // The roles' steps of the signing order. A template saved before steps
-  // existed has none, and its people sign one after the other.
-  const steps = roles.every((role) => role.step !== undefined)
-    ? roles.map((role) => role.step)
-    : people.map((_, index) => index + 1);
-
-  // Two people may share an address when their names differ.
-  const personCounts = new Map<string, number>();
+function findErrors(people: readonly Person[]): PersonErrors[] {
+  const emailCounts = new Map<string, number>();
 
   for (const person of people) {
-    if (person.email.trim()) {
-      const key = signerIdentityKey(person);
+    const email = person.email.trim().toLowerCase();
 
-      personCounts.set(key, (personCounts.get(key) ?? 0) + 1);
+    if (email) {
+      emailCounts.set(email, (emailCounts.get(email) ?? 0) + 1);
     }
   }
 
-  return people.map((person, index) => {
+  return people.map((person) => {
     const errors: PersonErrors = {};
     const email = person.email.trim().toLowerCase();
-    // People who share an address sign one after the other, so each gets
-    // their own email in turn: never in the same step.
-    const sameStepIndex = people.findIndex(
-      (other, otherIndex) =>
-        otherIndex < index &&
-        steps[otherIndex] === steps[index] &&
-        other.email.trim().toLowerCase() === email,
-    );
 
     const nameProblem = describeNameProblem(person.name);
     const emailProblem = describeEmailProblem(person.email);
@@ -76,10 +55,8 @@ function findErrors(
 
     if (emailProblem) {
       errors.email = emailProblem;
-    } else if ((personCounts.get(signerIdentityKey(person)) ?? 0) > 1) {
+    } else if ((emailCounts.get(email) ?? 0) > 1) {
       errors.email = duplicateSignerEmailMessage;
-    } else if (email.length > 0 && sameStepIndex >= 0) {
-      errors.email = `${roles[sameStepIndex]?.name ?? "Another signer"} has this address too and signs at the same time. People who share an address sign one after the other, so use a different address here.`;
     }
 
     return errors;
@@ -116,7 +93,7 @@ export function UseTemplateShell({
     );
   }
 
-  const errors = findErrors(people, template.roles);
+  const errors = findErrors(people);
   const titleError =
     title.trim().length === 0 ? "Give the envelope a title" : undefined;
   const canSubmit =

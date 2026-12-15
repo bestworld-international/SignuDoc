@@ -290,9 +290,7 @@ export function getEnv(env: EnvSource = process.env) {
     },
     email: {
       apiKey: readEnv(env, "RESEND_API_KEY"),
-      // EMAIL_FROM is the name to use with EMAIL_DRIVER=smtp.
-      senderAddress:
-        readEnv(env, "EMAIL_FROM") ?? readEnv(env, "RESEND_FROM_EMAIL"),
+      senderAddress: readEnv(env, "RESEND_FROM_EMAIL"),
       supportAddress: readEnv(env, "SUPPORT_EMAIL"),
     },
     internal: {
