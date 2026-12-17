@@ -9,20 +9,11 @@ import test from "node:test";
 import { promisify } from "node:util";
 
 import forge from "node-forge";
-import {
-  PDFDict,
-  PDFDocument,
-  PDFHexString,
-  PDFName,
-  PDFString,
-  StandardFonts,
-} from "pdf-lib";
+import { PDFDocument, StandardFonts } from "pdf-lib";
 
 import {
   buildCadesSignature,
   createSelfSignedSealIdentity,
-  isReadableCertificatePem,
-  pdfLiteralText,
   saveSealedPdf,
   SEAL_TEST_OIDS,
   sealIdentityFromPkcs12,
@@ -390,53 +381,4 @@ test("a PKCS#12 bundle from a certificate authority can be used", () => {
   assert.equal(parsed.certificateChainPem.length, 1);
   assert.match(parsed.privateKeyPem, /PRIVATE KEY/);
   assert.throws(() => sealIdentityFromPkcs12(bytes, "wrong"));
-});
-
-test("a Thai or accented seal name is kept in the certificate", () => {
-  for (const name of ["ทดสอบ ภาษาไทย", "Łukasz Sp. z o.o."]) {
-    const pem = makeIdentity(`${name} document seal`, name)
-      .certificateChainPem[0]!;
-    const certificate = new X509Certificate(pem);
-
-    assert.equal(certificate.subject, `CN=${name} document seal\nO=${name}`);
-    assert.equal(isReadableCertificatePem(pem), true);
-  }
-
-  assert.equal(isReadableCertificatePem("not a certificate"), false);
-});
-
-test("pdfLiteralText escapes what would end a PDF string early", () => {
-  assert.equal(pdfLiteralText("Acme (UK) \\ Ltd"), "Acme \\(UK\\) \\\\ Ltd");
-  // UTF-16BE behind a byte-order mark; a "(" in it is escaped as well.
-  assert.equal(pdfLiteralText("ก"), "\xfe\xff\x0e\x01");
-  assert.equal(pdfLiteralText("(ก"), "\xfe\xff\x00\\(\x0e\x01");
-});
-
-test("a sealed PDF keeps a Thai signer name and reason readable", async () => {
-  const identity = makeIdentity("ทดสอบ document seal", "ทดสอบ");
-  const name = "บริษัท ทดสอบ (ไทย) จำกัด";
-  const reason = "Signed with SignuDoc: ที่ น้ำ ปู่";
-  const sealed = await saveSealedPdf(await makePdf(), identity, {
-    contactInfo: "support@example.com",
-    name,
-    reason,
-  });
-  const reloaded = await PDFDocument.load(sealed, { updateMetadata: false });
-  let found: { name?: string; reason?: string } | undefined;
-
-  for (const [, object] of reloaded.context.enumerateIndirectObjects()) {
-    if (
-      object instanceof PDFDict &&
-      object.get(PDFName.of("Type")) === PDFName.of("Sig")
-    ) {
-      const text = (key: string) =>
-        object
-          .lookupMaybe(PDFName.of(key), PDFString, PDFHexString)
-          ?.decodeText();
-
-      found = { name: text("Name"), reason: text("Reason") };
-    }
-  }
-
-  assert.deepEqual(found, { name, reason });
 });

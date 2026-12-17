@@ -487,13 +487,11 @@ test("what a template is given is checked", async () => {
     use({ signers: [{ email: "a@example.test", name: "A" }], title: "Lease" }),
     assertTemplateError(400),
   );
-  // One person twice: the same address and the same name, whatever the case.
-  // (Two people may share an address under different names.)
   await assert.rejects(
     use({
       signers: [
         { email: "a@example.test", name: "A" },
-        { email: "A@example.test", name: "a" },
+        { email: "A@example.test", name: "B" },
       ],
       title: "Lease",
     }),

@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  fieldPlacementListSchema,
   fieldPlacementSchema,
   replaceFieldsResponseSchema,
   signingFieldSubmissionSchema,
@@ -145,87 +144,4 @@ test("dropdown choices accept 80-code-point emoji strings and refuse lone surrog
       false,
     );
   }
-});
-
-test("a grouped checkbox carries its group's rule, and only a grouped checkbox does", () => {
-  const box = { ...placement, groupId: "boxes", type: "checkbox" as const };
-  const accepts = (candidate: object) =>
-    fieldPlacementSchema.safeParse(candidate).success;
-
-  assert.equal(
-    accepts({ ...box, selectionCount: 1, selectionRule: "at_least" }),
-    true,
-  );
-  assert.equal(
-    accepts({
-      ...box,
-      required: false,
-      selectionCount: 5,
-      selectionRule: "at_most",
-    }),
-    true,
-  );
-  assert.equal(accepts({ ...box, selectionRule: "all" }), true);
-
-  // A group without a rule, a rule without a group, a count that does not
-  // go with the rule, and a requirement the rule contradicts.
-  assert.equal(accepts(box), false);
-  assert.equal(
-    accepts({
-      ...placement,
-      selectionCount: 1,
-      selectionRule: "at_least",
-      type: "checkbox",
-    }),
-    false,
-  );
-  assert.equal(accepts({ ...box, selectionRule: "exactly" }), false);
-  assert.equal(
-    accepts({ ...box, selectionCount: 2, selectionRule: "all" }),
-    false,
-  );
-  assert.equal(
-    accepts({ ...box, selectionCount: 0, selectionRule: "at_least" }),
-    false,
-  );
-  assert.equal(
-    accepts({ ...box, selectionCount: 3, selectionRule: "at_most" }),
-    false,
-  );
-  assert.equal(
-    accepts({
-      ...box,
-      required: false,
-      selectionCount: 1,
-      selectionRule: "at_least",
-    }),
-    false,
-  );
-  // Other fields still have no group.
-  assert.equal(accepts({ ...placement, groupId: "g", type: "text" }), false);
-});
-
-test("the boxes of a checkbox group agree on their signer and their rule", () => {
-  const box = (extra: object) => ({
-    ...placement,
-    groupId: "boxes",
-    selectionCount: 1,
-    selectionRule: "at_least",
-    type: "checkbox",
-    ...extra,
-  });
-  const accepts = (fields: object[]) =>
-    fieldPlacementListSchema.safeParse(fields).success;
-
-  assert.equal(accepts([box({}), box({ y: 0.3 })]), true);
-  assert.equal(accepts([box({}), box({ selectionCount: 2 })]), false);
-  assert.equal(accepts([box({}), box({ signerId: "signer-2" })]), false);
-  assert.equal(
-    accepts([box({}), { ...placement, groupId: "boxes", type: "radio" }]),
-    false,
-  );
-  assert.equal(
-    accepts(Array.from({ length: 21 }, (_, index) => box({ y: index / 30 }))),
-    false,
-  );
 });

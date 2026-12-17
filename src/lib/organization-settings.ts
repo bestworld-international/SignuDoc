@@ -22,7 +22,6 @@ import { parseEmailDomainList, SIGNUP_MODES } from "./signup-policy.ts";
 export type OrganizationSettingsField =
   | "allowedEmailDomains"
   | "brandColor"
-  | "consentAtFinish"
   | "consentDisclosure"
   | "organizationName"
   | "privacyUrl"
@@ -47,8 +46,6 @@ export type OrganizationSettingsView = {
   allowedEmailDomains: string;
   /** "#rrggbb", or empty for the default color. */
   brandColor: string;
-  /** Signers agree in the Finish dialog instead of before the document opens. */
-  consentAtFinish: boolean;
   /** The administrator's own disclosure, or empty for the built-in one. */
   consentDisclosure: string;
   /** The built-in disclosure as a template, to start a custom one from. */
@@ -82,7 +79,6 @@ export function toOrganizationSettingsView(
   return {
     allowedEmailDomains: settings.allowedEmailDomains.join(", "),
     brandColor: settings.brandColor ?? "",
-    consentAtFinish: settings.consentAtFinish,
     consentDisclosure: settings.consentDisclosure ?? "",
     defaultConsentDisclosure: standardDisclosureTemplate(),
     hosted: settings.hosted,
@@ -153,8 +149,6 @@ const optionalBrandColor = z.preprocess(
 const organizationSettingsSchema = z.object({
   allowedEmailDomains: z.string().max(4000).default(""),
   brandColor: optionalBrandColor.default(null),
-  // Left out means unchanged.
-  consentAtFinish: z.boolean().optional(),
   // Left out means unchanged. The length is judged after tidying, below; this
   // only keeps an absurd request from getting that far.
   consentDisclosure: z.string().max(20_000).optional(),
@@ -179,7 +173,6 @@ const organizationSettingsSchema = z.object({
 const FIELD_MESSAGES: Record<OrganizationSettingsField, string> = {
   allowedEmailDomains: "Enter one or more domains, such as yourcompany.com",
   brandColor: "Enter a color as six letters and digits, such as #1a73e8",
-  consentAtFinish: "Choose when signers agree",
   consentDisclosure: "Enter the words signers should read, or leave this empty",
   organizationName: "Enter the name of your organization",
   privacyUrl: "Enter a full web address starting with https://",
@@ -216,7 +209,6 @@ function withoutLockedFields(
 
   if (current.hosted) {
     delete input.brandColor;
-    delete input.consentAtFinish;
     delete input.consentDisclosure;
     delete input.privacyUrl;
     delete input.termsUrl;
@@ -330,9 +322,6 @@ export async function updateOrganizationSettings(
         ? {}
         : {
             brandColor: input.brandColor,
-            ...(input.consentAtFinish === undefined
-              ? {}
-              : { consentAtFinish: input.consentAtFinish }),
             ...(input.consentDisclosure === undefined
               ? {}
               : {
@@ -357,7 +346,6 @@ export async function updateOrganizationSettings(
 const AUDITED_SETTINGS = [
   "allowedEmailDomains",
   "brandColor",
-  "consentAtFinish",
   "consentDisclosure",
   "organizationName",
   "privacyUrl",

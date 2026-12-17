@@ -48,14 +48,6 @@ export const PART11_SHARED_STEP_MESSAGE =
   "Part 11 mode signs one signer after another. Give each signer their own step in the signing order.";
 
 /**
- * Outside Part 11 mode two signers may share an email address, such as a
- * couple with one inbox. A Part 11 signer signs with their own account,
- * found by that address, so each needs an address of their own.
- */
-export const PART11_SHARED_EMAIL_MESSAGE =
-  "Part 11 mode signs with each signer's own account, found by their email address. Give each signer their own email address.";
-
-/**
  * Why a template's roles can't go out in Part 11 mode, or null. A template
  * saved before Part 11 mode was turned on can have approvers or signers who
  * sign at the same time, and sending would refuse every envelope made from it.

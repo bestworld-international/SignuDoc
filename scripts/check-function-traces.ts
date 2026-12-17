@@ -27,8 +27,6 @@ const REQUIRED = [
   "src/assets/fonts/NotoSans-Bold.ttf",
   "src/assets/fonts/NotoSansCJKjp-Regular.ttf",
   "src/assets/fonts/GreatVibes-Regular.ttf",
-  "src/assets/fonts/NotoSansThai-Regular.ttf",
-  "src/assets/fonts/NotoSansThai-Bold.ttf",
   "node_modules/harfbuzzjs/dist/harfbuzz-subset.wasm",
 ];
 

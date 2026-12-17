@@ -11,10 +11,8 @@ import {
 const stored: AppSettings = {
   allowedEmailDomains: ["acme.com"],
   brandColor: null,
-  consentAtFinish: false,
   consentDisclosure: null,
   emailReadyAt: null,
-  emailReadyVia: null,
   logoVersion: null,
   organizationName: "Acme Corp",
   part11Mode: false,

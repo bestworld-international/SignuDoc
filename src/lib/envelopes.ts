@@ -20,7 +20,6 @@ import {
   countAnswerableFields,
   describeChoiceFieldProblem,
   findChoiceFieldProblem,
-  type SelectionRule,
 } from "./field-choices.ts";
 import { idSchema } from "./schemas/common.ts";
 import {
@@ -55,16 +54,11 @@ import {
 import {
   correctSentSignerResponseSchema,
   correctSentSignerSchema,
-  describeSharedEmailSameStep,
   duplicateCopyRecipientEmailMessage,
   duplicateSignerEmailMessage,
   replaceSignersResponseSchema,
   replaceSignersSchema,
-  sharedEmailAddresses,
-  sharedEmailSameStepMessage,
-  signerIdentityKey,
   signerRecordSchema,
-  signersSharingEmail,
   type CopyRecipientRecord,
   type CorrectSentSignerResponse,
   type ReplaceSignersResponse,
@@ -74,7 +68,6 @@ import {
   describePart11SignerProblem,
   findSignerAccounts,
   PART11_APPROVER_MESSAGE,
-  PART11_SHARED_EMAIL_MESSAGE,
   PART11_SHARED_STEP_MESSAGE,
   parseSignatureMeaning,
   signatureMeaningLabel,
@@ -149,9 +142,7 @@ import {
   normalizeSigningSteps,
   signingStepOf,
   SigningStepError,
-  type SteppedSigner,
 } from "./signing-steps.ts";
-import { findSignNowSigner } from "./sign-now.ts";
 import { escapeHtml } from "./utils/html.ts";
 import { hasEmbedOrigins, isEmbeddedEnvelope } from "./embedding.ts";
 import { releaseSentWebhook } from "./webhooks/outbox.ts";
@@ -189,13 +180,6 @@ type SendDraftEnvelopeInput = {
    */
   signatureLevel?: "advanced" | "qualified" | "simple";
   ipAddress?: string | null;
-  /**
-   * Hand back the sender's own signing link when they are a signer who can
-   * sign straight away (see findSignNowSigner), so they can sign in this
-   * browser instead of waiting for their invitation. Only for a sender
-   * signed in with that address; never for an API send.
-   */
-  offerSignNow?: boolean;
   senderEmail: string;
   senderName: string;
   userAgent?: string | null;
@@ -302,8 +286,6 @@ type FieldRow = {
   dateFormat: DateFormat | null;
   envelopeId: string;
   groupId: string | null;
-  selectionCount: number | null;
-  selectionRule: SelectionRule | null;
   height: number;
   id: string;
   imageKey: string | null;
@@ -1095,11 +1077,9 @@ export async function copyEnvelopeToDraft(
               updated_at,
               options,
               group_id,
-              date_format,
-              selection_rule,
-              selection_count
+              date_format
             ) VALUES (
-              $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULL, NULL, NULL, NULL, NULL, $12, $13, $14::jsonb, $15, $16, $17, $18
+              $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULL, NULL, NULL, NULL, NULL, $12, $13, $14::jsonb, $15, $16
             )
           `,
           [
@@ -1121,8 +1101,6 @@ export async function copyEnvelopeToDraft(
               : null,
             field.groupId ?? null,
             field.type === "date" ? (field.dateFormat ?? null) : null,
-            field.selectionRule ?? null,
-            field.selectionCount ?? null,
           ],
         );
       }
@@ -1179,8 +1157,6 @@ function mapFieldRow(row: FieldRow): PersistedFieldRecord {
     envelopeId: row.envelopeId,
     dateFormat: row.dateFormat ?? undefined,
     groupId: row.groupId ?? undefined,
-    selectionCount: row.selectionCount ?? undefined,
-    selectionRule: row.selectionRule ?? undefined,
     height: row.height,
     id: row.id,
     imageKey: row.imageKey,
@@ -1489,8 +1465,6 @@ async function listFieldsForEnvelopeIds(
         checked,
         options,
         group_id AS "groupId",
-        selection_rule AS "selectionRule",
-        selection_count AS "selectionCount",
         date_format AS "dateFormat",
         submitted_at AS "submittedAt",
         created_at AS "createdAt",
@@ -1670,15 +1644,12 @@ export async function findUnreadableDropdown(
   return null;
 }
 
-/** The fields with each group of radio buttons or checkboxes counted once. */
-function withGroupsOnce(fields: readonly FieldRecord[]): FieldRecord[] {
+/** The fields with each group of radio buttons counted once. */
+function withRadioGroupsOnce(fields: readonly FieldRecord[]): FieldRecord[] {
   const seenGroups = new Set<string>();
 
   return fields.filter((field) => {
-    if (
-      (field.type !== "radio" && field.type !== "checkbox") ||
-      !field.groupId
-    ) {
+    if (field.type !== "radio" || !field.groupId) {
       return true;
     }
 
@@ -1710,24 +1681,6 @@ function getMissingSignatureSigner(
  * approvers, in words for the sender: someone has to sign, every signer
  * needs a Signature field, and an approver has no fields at all.
  */
-/** Signers (not copy recipients) with their step of the signing order. */
-function signersWithSteps(
-  signers: readonly (SteppedSigner & {
-    email: string;
-    name: string;
-    role?: string | null;
-  })[],
-): { email: string; name: string; step: number }[] {
-  return [...signers]
-    .filter((signer) => signer.role !== "cc")
-    .sort((left, right) => (left.signOrder ?? 0) - (right.signOrder ?? 0))
-    .map((signer) => ({
-      email: signer.email,
-      name: signer.name,
-      step: signingStepOf(signer),
-    }));
-}
-
 function describeSigningOrderProblem(
   signers: readonly PersistedSignerRecord[],
   fieldsBySigner: ReadonlyMap<string, readonly FieldRecord[]>,
@@ -2701,15 +2654,8 @@ export async function getReviewEnvelopeDataForUser(
   const hasApprovers = signers.some((signer) => signer.role === "approver");
   const approverProblem =
     hasApprovers && part11Mode ? PART11_APPROVER_MESSAGE : null;
-  const sharedEmailProblem =
-    part11Mode && sharedEmailAddresses(signers).size > 0
-      ? PART11_SHARED_EMAIL_MESSAGE
-      : describeSharedEmailSameStep(signersWithSteps(signers));
   const disabledReason =
-    signingOrderProblem ??
-    choiceProblem ??
-    approverProblem ??
-    sharedEmailProblem;
+    signingOrderProblem ?? choiceProblem ?? approverProblem;
 
   return {
     canSend: !isEmpty && !disabledReason,
@@ -2725,7 +2671,7 @@ export async function getReviewEnvelopeDataForUser(
     pageCount: envelope.pageCount,
     signers: signers.map((signer) => ({
       email: signer.email,
-      fieldSummaries: withGroupsOnce(fieldsBySigner.get(signer.id) ?? [])
+      fieldSummaries: withRadioGroupsOnce(fieldsBySigner.get(signer.id) ?? [])
         .sort(
           (left, right) =>
             FIELD_TYPE_SORT_ORDER[left.type] -
@@ -2936,23 +2882,6 @@ export async function sendDraftEnvelope(
     throw new EnvelopeMutationError(PART11_APPROVER_MESSAGE, 400);
   }
 
-  // Outside Part 11 mode two signers may share an email address. A Part 11
-  // signer signs with their own account, found by that address.
-  if (part11 && sharedEmailAddresses(signers).size > 0) {
-    throw new EnvelopeMutationError(PART11_SHARED_EMAIL_MESSAGE, 400);
-  }
-
-  // Signers who share an address sign one after the other, so each gets
-  // their own invitation in turn. Saving the signers checks this too; a
-  // draft copied or saved before the rule is caught here.
-  const sharedStepProblem = describeSharedEmailSameStep(
-    signersWithSteps(signers),
-  );
-
-  if (sharedStepProblem) {
-    throw new EnvelopeMutationError(sharedStepProblem, 400);
-  }
-
   if (hasApprovers && signatureLevel !== "simple") {
     throw new EnvelopeMutationError(
       "Approvers work with SignuDoc signatures only. Send with simple signatures, or make the approvers signers.",
@@ -3094,9 +3023,6 @@ export async function sendDraftEnvelope(
     }),
   );
   const firstSigner = firstSigners[0];
-  // Signers who share an email address with another signer, such as a
-  // couple with one inbox: their invitations say who each one is for.
-  const sharingEmail = signersSharingEmail(signers);
 
   if (!firstSigner) {
     throw new EnvelopeMutationError(
@@ -3387,7 +3313,6 @@ export async function sendDraftEnvelope(
             role: firstSigner.role,
             part11,
             senderName: input.senderName,
-            sharedAddress: sharingEmail.has(firstSigner.id),
             signerEmail: firstSigner.email,
             signerName: firstSigner.name,
             signingUrl: issuedLinks.get(firstSigner.id)!.url,
@@ -3494,7 +3419,6 @@ export async function sendDraftEnvelope(
               role: signer.role,
               part11,
               senderName: input.senderName,
-              sharedAddress: sharingEmail.has(signer.id),
               signerEmail: signer.email,
               signerName: signer.name,
               signingUrl: issuedLinks.get(signer.id)!.url,
@@ -3536,15 +3460,6 @@ export async function sendDraftEnvelope(
     );
   });
 
-  // The sender's invitation went out like everyone else's: this is the
-  // same link, so signing through it is signing through the email, with the
-  // same checks and the same audit trail, and the emailed link shows the
-  // document as signed afterwards.
-  const signNowSigner = input.offerSignNow
-    ? findSignNowSigner(signers, input.senderEmail)
-    : null;
-  const signNowLink = signNowSigner ? issuedLinks.get(signNowSigner.id) : null;
-
   return sendEnvelopeResponseSchema.parse({
     envelopeId,
     expiresAt,
@@ -3556,14 +3471,6 @@ export async function sendDraftEnvelope(
     ),
     redirectPath: `/envelopes/${envelopeId}`,
     sentAt,
-    ...(signNowSigner && signNowLink
-      ? {
-          // Their invitation can fail while someone else's went out: then
-          // the sender is not told to look for an email that never came.
-          signNowEmailed: invitationMessageIds.has(signNowSigner.id),
-          signNowPath: `/sign/${signNowLink.token}`,
-        }
-      : {}),
   });
 }
 
@@ -3783,7 +3690,6 @@ export async function correctSentEnvelopeSigner(
       name: string;
       role: string;
       signOrder: number;
-      signingStep: number | null;
       signingTokenExpiresAt: number | null;
       signingTokenHash: string | null;
       status: SignerRecord["status"];
@@ -3802,7 +3708,6 @@ export async function correctSentEnvelopeSigner(
           name,
           role,
           sign_order AS "signOrder",
-          signing_step AS "signingStep",
           signing_token_expires_at AS "signingTokenExpiresAt",
           signing_token_hash AS "signingTokenHash",
           status,
@@ -3848,24 +3753,10 @@ export async function correctSentEnvelopeSigner(
       });
     }
 
-    // Others at the new address. Another signer may share it, such as a
-    // couple with one inbox, under a different name; a copy recipient may
-    // not. (Part 11 envelopes were refused above.)
-    const sameAddress = await queryMany<{
-      id: string;
-      name: string;
-      role: string;
-      signOrder: number;
-      signingStep: number | null;
-    }>(
+    const duplicate = await queryOne<{ id: string; role: string }>(
       tx,
       `
-        SELECT
-          id,
-          name,
-          role,
-          sign_order AS "signOrder",
-          signing_step AS "signingStep"
+        SELECT id, role
         FROM signers
         WHERE envelope_id = $1
           AND lower(email) = $2
@@ -3874,37 +3765,14 @@ export async function correctSentEnvelopeSigner(
       [envelopeId, nextEmail.toLowerCase(), signerId],
     );
 
-    if (sameAddress.some((other) => other.role === "cc")) {
-      throw new EnvelopeMutationError(duplicateCopyRecipientEmailMessage, 400);
-    }
-
-    const nextPerson = signerIdentityKey({ email: nextEmail, name: nextName });
-
-    if (
-      sameAddress.some(
-        (other) =>
-          signerIdentityKey({ email: nextEmail, name: other.name }) ===
-          nextPerson,
-      )
-    ) {
-      throw new EnvelopeMutationError(duplicateSignerEmailMessage, 400);
-    }
-
-    // Signers who share an address sign one after the other, so the new
-    // address cannot be one another signer of the same step has.
-    const sameStep = sameAddress.find(
-      (other) =>
-        other.role !== "cc" && signingStepOf(other) === signingStepOf(signer),
-    );
-
-    if (sameStep) {
+    if (duplicate) {
       throw new EnvelopeMutationError(
-        sharedEmailSameStepMessage(sameStep.name, nextName),
+        duplicate.role === "cc"
+          ? duplicateCopyRecipientEmailMessage
+          : duplicateSignerEmailMessage,
         400,
       );
     }
-
-    const sharedAddress = sameAddress.length > 0;
 
     let issuedLink: IssuedSigningLink | null = null;
     let tokenHash: string | null = null;
@@ -3997,7 +3865,6 @@ export async function correctSentEnvelopeSigner(
             role: signer.role === "approver" ? "approver" : "signer",
             part11: envelope.part11,
             senderName: context.senderName,
-            sharedAddress,
             signerEmail: nextEmail,
             signerName: nextName,
             signingUrl: issuedLink.url,
@@ -4620,11 +4487,9 @@ export async function replaceDraftEnvelopeFields(
             updated_at,
             options,
             group_id,
-            date_format,
-            selection_rule,
-            selection_count
+            date_format
           ) VALUES (
-            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULL, NULL, NULL, NULL, NULL, $12, $13, $14::jsonb, $15, $16, $17, $18
+            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULL, NULL, NULL, NULL, NULL, $12, $13, $14::jsonb, $15, $16
           )
         `,
         [
@@ -4646,8 +4511,6 @@ export async function replaceDraftEnvelopeFields(
             : null,
           field.groupId ?? null,
           field.type === "date" ? (field.dateFormat ?? null) : null,
-          field.selectionRule ?? null,
-          field.selectionCount ?? null,
         ],
       );
     }
@@ -4769,19 +4632,6 @@ export async function replaceDraftEnvelopeSigners(
     }
 
     throw error;
-  }
-
-  // Signers who share an address sign one after the other.
-  const sharedStepProblem = describeSharedEmailSameStep(
-    parsedInput.signers.map((signer, index) => ({
-      email: signer.email,
-      name: signer.name,
-      step: signingSteps[index]!,
-    })),
-  );
-
-  if (sharedStepProblem) {
-    throw new EnvelopeMutationError(sharedStepProblem, 400);
   }
 
   const existingSignerIds = new Set(existingSigners.map((signer) => signer.id));

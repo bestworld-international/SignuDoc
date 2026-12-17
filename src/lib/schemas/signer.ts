@@ -18,100 +18,9 @@ import {
 export const signerStatusSchema = z.enum(signerStatuses);
 export const recipientRoleSchema = z.enum(recipientRoles);
 export const duplicateSignerEmailMessage =
-  "Two signers can share an email address only if their names are different.";
+  "Each signer must have a unique email address.";
 export const duplicateCopyRecipientEmailMessage =
   "This address is already a signer or a copy recipient.";
-
-/**
- * Who a signer is, for telling the signers of one envelope apart. Two
- * signers may share an email address, as a couple with one inbox does, when
- * their names differ: each still has their own signing link, emailed code
- * and fields, and the certificate names each of them. The same name at the
- * same address is one person entered twice. Copy recipients, and signers of
- * a Part 11 envelope, keep one address per person.
- */
-export function signerIdentityKey(signer: {
-  email: string;
-  name: string;
-}): string {
-  return JSON.stringify([
-    signer.email.trim().toLowerCase(),
-    signer.name.trim().replace(/\s+/g, " ").toLowerCase(),
-  ]);
-}
-
-/** The addresses, lowercased, that more than one of these people use. */
-export function sharedEmailAddresses(
-  people: readonly { email: string }[],
-): Set<string> {
-  const seen = new Set<string>();
-  const shared = new Set<string>();
-
-  for (const person of people) {
-    const email = person.email.trim().toLowerCase();
-
-    if (email.length === 0) {
-      continue;
-    }
-
-    if (seen.has(email)) {
-      shared.add(email);
-    }
-
-    seen.add(email);
-  }
-
-  return shared;
-}
-
-/** The ids of the signers whose address another of these signers also has. */
-export function signersSharingEmail(
-  signers: readonly { email: string; id: string }[],
-): Set<string> {
-  const shared = sharedEmailAddresses(signers);
-
-  return new Set(
-    signers
-      .filter((signer) => shared.has(signer.email.trim().toLowerCase()))
-      .map((signer) => signer.id),
-  );
-}
-
-/**
- * Two signers who share an address sign one after the other, never in the
- * same step of the signing order, so each gets their own email in turn and
- * cannot mistake the other's invitation for theirs. Returns the message
- * for the first such pair, in list order, or null. `step` is each signer's
- * step (see signing-steps.ts); copy recipients are not passed in.
- */
-export function describeSharedEmailSameStep(
-  signers: readonly { email: string; name: string; step: number }[],
-): string | null {
-  const firstAtStep = new Map<string, string>();
-
-  for (const signer of signers) {
-    const key = JSON.stringify([
-      signer.email.trim().toLowerCase(),
-      signer.step,
-    ]);
-    const earlier = firstAtStep.get(key);
-
-    if (earlier !== undefined) {
-      return sharedEmailSameStepMessage(earlier, signer.name);
-    }
-
-    firstAtStep.set(key, signer.name);
-  }
-
-  return null;
-}
-
-export function sharedEmailSameStepMessage(
-  first: string,
-  second: string,
-): string {
-  return `${first.trim()} and ${second.trim()} share an email address, so they sign one after the other. Put them in different steps of the signing order.`;
-}
 
 /** Someone who receives the finished document without signing it. */
 export const copyRecipientSchema = z.object({
@@ -155,13 +64,13 @@ export const signerListSchema = z
   // is saved (signer-limit.ts).
   .max(MAX_SIGNERS_CEILING)
   .superRefine((signers, ctx) => {
-    const people = new Set<string>();
+    const emails = new Set<string>();
     const signOrders = new Set<number>();
 
     for (const [index, signer] of signers.entries()) {
-      const person = signerIdentityKey(signer);
+      const normalizedEmail = signer.email.toLowerCase();
 
-      if (people.has(person)) {
+      if (emails.has(normalizedEmail)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           message: duplicateSignerEmailMessage,
@@ -169,7 +78,7 @@ export const signerListSchema = z
         });
       }
 
-      people.add(person);
+      emails.add(normalizedEmail);
 
       if (signer.signOrder === undefined) {
         continue;

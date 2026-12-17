@@ -276,16 +276,11 @@ test("the database itself keeps choices and groups where they belong", async () 
   );
   await assert.rejects(
     insert("radio", null, null),
-    /fields_group_only_on_choices/,
+    /fields_group_only_on_radios/,
   );
-  await assert.rejects(
-    insert("text", null, "group-1"),
-    /fields_group_only_on_choices/,
-  );
-  // A checkbox may be grouped, but then it needs its group's rule.
   await assert.rejects(
     insert("checkbox", null, "group-1"),
-    /fields_selection_rule_only_on_checkbox_groups/,
+    /fields_group_only_on_radios/,
   );
   await assert.rejects(insert("slider", null, null), /fields_type_check/);
 

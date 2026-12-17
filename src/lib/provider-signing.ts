@@ -1,7 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 
 import { getDb, queryOne, type DbPool } from "./db/connection.ts";
-import type { SignedInAccount } from "./saved-signature.ts";
 import { findSignatures, fillSignature } from "./services/pdf-incremental.ts";
 import {
   prepareRevisionZero,
@@ -386,15 +385,12 @@ export async function resumeProviderSigning(
     database = getDb(),
     env = process.env,
     requestMeta = {},
-    signedInAccount = null,
     storageService = createStorageService(),
     verifiedMethodsFor,
   }: {
     database?: DbPool;
     env?: EnvSource;
     requestMeta?: SigningRequestMeta;
-    /** The account this browser is signed in to, for keeping a signature. */
-    signedInAccount?: SignedInAccount | null;
     storageService?: StorageService;
     /** The signer checks this browser has passed for the signing link. */
     verifiedMethodsFor: (token: string) => readonly SignerCheckMethod[];
@@ -633,7 +629,6 @@ export async function resumeProviderSigning(
         },
         requestMeta,
         storageService,
-        signedInAccount,
         verifiedMethods: verifiedMethodsFor(secret.token),
       },
     );

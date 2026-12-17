@@ -72,25 +72,6 @@ type EmailResponse = {
 
 type EmailAction = "add_domain" | "recheck" | "send_test";
 
-const consentTimingOptions: Array<{
-  atFinish: boolean;
-  description: string;
-  label: string;
-}> = [
-  {
-    atFinish: false,
-    description:
-      "Signers agree before the document opens. Choose this if you send consumers anything a law says they must get in writing, such as loan or insurance notices.",
-    label: "Before they see the document",
-  },
-  {
-    atFinish: true,
-    description:
-      "Signers open the document straight away and agree in the Finish dialog, just before they sign. Approvers, Part 11 envelopes and certificate signatures still agree first.",
-    label: "When they finish signing",
-  },
-];
-
 const signupModeOptions: Array<{
   description: string;
   label: string;
@@ -208,7 +189,6 @@ export function OrganizationSettings({
         body: JSON.stringify({
           allowedEmailDomains: values.allowedEmailDomains,
           brandColor: values.brandColor,
-          consentAtFinish: values.consentAtFinish,
           consentDisclosure: values.consentDisclosure,
           consentDisclosureAcknowledged: disclosureNoticeAgreed,
           organizationName: values.organizationName,
@@ -369,7 +349,7 @@ export function OrganizationSettings({
                 error={errors.senderAddress}
                 helper={
                   values.senderAddressFromEnv
-                    ? "Set by the EMAIL_FROM (or RESEND_FROM_EMAIL) environment variable."
+                    ? "Set by the RESEND_FROM_EMAIL environment variable."
                     : "The address emails come from, at a domain you own. A subdomain such as notifications@sign.yourcompany.com keeps this site's mail apart from your everyday email."
                 }
                 label="Send email from"
@@ -525,41 +505,6 @@ export function OrganizationSettings({
                   </ShellButton>
                 ) : null}
               </div>
-              <fieldset className="space-y-3">
-                <legend className="mb-3 text-[0.8125rem] font-semibold text-(--secondary)">
-                  When signers agree
-                </legend>
-                {consentTimingOptions.map((option) => (
-                  <label
-                    className="flex cursor-pointer items-start gap-3 rounded-2xl bg-(--surface) px-4 py-3.5 ring-2 ring-transparent transition has-[:checked]:bg-(--accent-softer) has-[:checked]:ring-(--accent)"
-                    key={option.label}
-                  >
-                    <input
-                      checked={values.consentAtFinish === option.atFinish}
-                      className="mt-1 size-4 accent-(--accent)"
-                      disabled={isSaving}
-                      name="consent-timing"
-                      onChange={() => {
-                        setValues((currentValues) => ({
-                          ...currentValues,
-                          consentAtFinish: option.atFinish,
-                        }));
-                        setFeedback(null);
-                      }}
-                      type="radio"
-                      value={option.atFinish ? "at-finish" : "before-viewing"}
-                    />
-                    <span className="space-y-1">
-                      <span className="block text-sm font-bold text-(--fg)">
-                        {option.label}
-                      </span>
-                      <span className="block text-sm leading-6 text-(--secondary)">
-                        {option.description}
-                      </span>
-                    </span>
-                  </label>
-                ))}
-              </fieldset>
             </div>
           ) : null}
 
@@ -765,8 +710,7 @@ function EmailSetupPanel() {
     status !== null &&
     status.state !== "missing_key" &&
     status.state !== "capture" &&
-    status.state !== "capture_refused" &&
-    status.state !== "smtp_incomplete";
+    status.state !== "capture_refused";
 
   return (
     <div className="space-y-5 border-t border-(--border) pt-8" id="email-setup">
@@ -1031,33 +975,6 @@ function describeEmailStatus(status: EmailStatus): {
         ],
         ready: false,
         title: "Finish the domain in Resend",
-      };
-    case "smtp_incomplete":
-      return {
-        lines: [
-          `EMAIL_DRIVER=smtp is set, but ${status.missing.join(", ")} ${status.missing.length === 1 ? "is" : "are"} not, so nothing can be sent: no sign-up confirmations and no signing invitations.`,
-        ],
-        ready: false,
-        steps: [
-          {
-            text: `Set ${status.missing.join(", ")} where this site runs, along with SMTP_USERNAME and SMTP_PASSWORD if your server wants a login, and EMAIL_FROM for the sender it accepts.`,
-          },
-          { text: "Restart the app, then reload this page." },
-        ],
-        title: "SMTP is not set up yet",
-      };
-    case "smtp":
-      return {
-        lines: [
-          `Emails are sent from ${status.senderAddress} through the SMTP server ${status.host}. The server decides which senders it accepts, so the domain must be verified there.`,
-          status.verified
-            ? "A test email from this sender got through this server."
-            : "No test email has got through this server with this sender and login yet. Send yourself one. If it arrives, email is working.",
-        ],
-        ready: status.verified,
-        title: status.verified
-          ? "Email is working"
-          : "Check that email gets through",
       };
     case "ready":
       return {

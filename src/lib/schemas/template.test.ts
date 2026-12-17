@@ -73,23 +73,11 @@ test("using a template takes a title and one person for each signer", () => {
     signers: [{ email: "A@Example.com", name: "Ann" }],
     title: "Lease",
   });
-  // Two people may share an address, such as a couple with one inbox, when
-  // their names differ. The same name at the same address is one person.
   assert.equal(
     useTemplateSchema.safeParse({
       signers: [
         { email: "a@example.com", name: "Ann" },
         { email: "A@example.com", name: "Bob" },
-      ],
-      title: "Lease",
-    }).success,
-    true,
-  );
-  assert.equal(
-    useTemplateSchema.safeParse({
-      signers: [
-        { email: "a@example.com", name: "Ann Lee" },
-        { email: "A@example.com", name: " ann  LEE " },
       ],
       title: "Lease",
     }).success,

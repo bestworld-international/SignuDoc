@@ -29,7 +29,6 @@ import {
   replaceDraftEnvelopeFields,
   replaceDraftEnvelopeSigners,
 } from "./envelopes.ts";
-import { PART11_SHARED_EMAIL_MESSAGE } from "./part11.ts";
 import {
   createStorageService,
   type StorageService,
@@ -836,77 +835,6 @@ test("a Part 11 row goes out only in the confirmed person's name, and is signed 
     );
 
     assert.deepEqual(sent.rows, [{ signerName: "Alice Account Holder" }]);
-  } finally {
-    if (previous.rowCount) {
-      await database.query(
-        `update app_settings set part11_mode = $1 where id`,
-        [previous.rows[0]!.part11_mode],
-      );
-    } else {
-      await database.query(`delete from app_settings where id`);
-    }
-  }
-});
-
-test("Part 11 mode skips a row whose two signers share an email address, on preview and on sending", async () => {
-  const userId = await createUser();
-  const template = await createTwoRoleTemplate(userId);
-  const sharedEmail = `alex-${randomUUID()}@example.test`;
-  const accountId = randomUUID();
-
-  // One confirmed account at the address. Both names in the row match it (a
-  // middle initial is allowed), so each signer passes the account check on
-  // their own, and only the shared address can stop the row.
-  createdUsers.push(accountId);
-  await database.query(
-    `
-      insert into public."user" (
-        id, name, email, role, "emailVerified", identity_verified_at, signing_locked_at,
-        identity_verified_name, identity_verified_email
-      ) values ($1, 'Alex Lee', $2, 'user', true, 1, null, 'Alex Lee', $2)
-    `,
-    [accountId, sharedEmail],
-  );
-
-  const csv = twoRoleCsv([
-    ["Alex Lee", sharedEmail, "Alex M Lee", sharedEmail.toUpperCase(), "Lease"],
-  ]);
-  const before = await countEnvelopes(userId);
-  const previous = await database.query<{ part11_mode: boolean }>(
-    `select part11_mode from app_settings where id`,
-  );
-
-  await database.query(
-    `
-      insert into app_settings (id, signup_mode, created_at, updated_at, part11_mode)
-      values (true, 'open', 1, 1, true)
-      on conflict (id) do update set part11_mode = true
-    `,
-  );
-
-  try {
-    const preview = await bulkSendFromTemplate(
-      userId,
-      template.id,
-      { csv, signatureMeaning: "approval" },
-      options(),
-    );
-
-    assert.equal(preview.rows[0]?.status, "skipped");
-    assert.equal(preview.rows[0]?.reason, PART11_SHARED_EMAIL_MESSAGE);
-
-    const result = await bulkSendFromTemplate(
-      userId,
-      template.id,
-      confirmBody(csv, { signatureMeaning: "approval" }),
-      { ...options(), sender: senderFor(userId) },
-    );
-
-    assert.equal(result.summary.sent, 0);
-    assert.equal(result.summary.failed, 0);
-    assert.equal(result.summary.skipped, 1);
-    assert.equal(result.rows[0]?.reason, PART11_SHARED_EMAIL_MESSAGE);
-    assert.equal(await countEnvelopes(userId), before);
   } finally {
     if (previous.rowCount) {
       await database.query(

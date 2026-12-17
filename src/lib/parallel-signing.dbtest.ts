@@ -19,7 +19,6 @@ import {
 } from "./envelopes.ts";
 import { sendAutomaticEnvelopeReminder } from "./reminders.ts";
 import { verifyAuditChain } from "./services/audit.ts";
-import { hashOpaqueToken } from "./services/opaque-tokens.ts";
 import { issueSigningLink } from "./services/signing-links.ts";
 import {
   createStorageService,
@@ -507,14 +506,8 @@ test("an automatic reminder reaches every waiting signer of the step", async () 
   assert.equal(await countEvents(envelope.envelopeId, "reminded_auto"), 2);
 });
 
-/**
- * A draft with three signers, each with a signature field. `emails` gives
- * some of them a known address; the rest get one of their own.
- */
-async function createDraft(
-  steps: readonly number[] | null,
-  emails: readonly (string | undefined)[] = [],
-) {
+/** A draft with three signers, each with a signature field. */
+async function createDraft(steps: readonly number[] | null) {
   const userId = randomUUID();
   const envelopeId = randomUUID();
   const sourcePdf = await PDFDocument.create();
@@ -562,8 +555,7 @@ async function createDraft(
     envelopeId,
     {
       signers: ["Ann", "Bob", "Cy"].map((name, index) => ({
-        email:
-          emails[index] ?? `${name.toLowerCase()}-${randomUUID()}@example.test`,
+        email: `${name.toLowerCase()}-${randomUUID()}@example.test`,
         name,
         ...(steps ? { signingStep: steps[index] } : {}),
       })),
@@ -664,105 +656,6 @@ test("sending invites everyone in the first step", async () => {
   );
 
   assert.equal(new Set(tokens.rows.map((row) => row.hash)).size, 2);
-});
-
-test("a sender who signs at the same time as everyone is handed their own link", async () => {
-  const senderEmail = `sam-${randomUUID()}@example.test`;
-  const draft = await createDraft([1, 1, 1], [undefined, senderEmail]);
-  const sent = await sendDraftEnvelope(
-    draft.userId,
-    draft.envelopeId,
-    {
-      offerSignNow: true,
-      senderEmail: senderEmail.toUpperCase(),
-      senderName: "Sam Sender",
-    },
-    { database },
-  );
-  const bob = draft.saved.signers[1]!;
-
-  const signNowPath = sent.signNowPath ?? "";
-
-  assert.ok(signNowPath.startsWith("/sign/"));
-  assert.equal(sent.signNowEmailed, true);
-
-  // The very link that was emailed to them: one invitation, one token.
-  const stored = await database.query<{ hash: string | null }>(
-    `select signing_token_hash as hash from signers where id = $1`,
-    [bob.id],
-  );
-
-  assert.equal(
-    stored.rows[0]?.hash,
-    hashOpaqueToken(signNowPath.slice("/sign/".length)),
-  );
-  assert.equal(await invitationsTo(draft.envelopeId, bob.id), 1);
-});
-
-test("a sender whose own invitation failed still gets the link, marked as not emailed", async () => {
-  const senderEmail = `sam-${randomUUID()}@example.test`;
-  const draft = await createDraft([1, 1, 1], [undefined, senderEmail]);
-  // As above: the capture driver's write fails for the sender's invitation
-  // alone, while Ann's, the first, goes out and the envelope is sent.
-  const require = createRequire(import.meta.url);
-  const fsPromises = require("node:fs/promises") as {
-    writeFile: (...args: unknown[]) => Promise<unknown>;
-  };
-  const realWriteFile = fsPromises.writeFile;
-
-  fsPromises.writeFile = (...args: unknown[]) =>
-    String(args[1]).includes(senderEmail)
-      ? Promise.reject(new Error("mail refused"))
-      : realWriteFile(...args);
-  syncBuiltinESMExports();
-
-  const originalError = console.error;
-
-  console.error = () => undefined;
-
-  try {
-    const sent = await sendDraftEnvelope(
-      draft.userId,
-      draft.envelopeId,
-      { offerSignNow: true, senderEmail, senderName: "Sam Sender" },
-      { database },
-    );
-
-    assert.ok(sent.signNowPath?.startsWith("/sign/"));
-    assert.equal(sent.signNowEmailed, false);
-    assert.equal(
-      await invitationsTo(draft.envelopeId, draft.saved.signers[1]!.id),
-      0,
-    );
-  } finally {
-    console.error = originalError;
-    fsPromises.writeFile = realWriteFile;
-    syncBuiltinESMExports();
-  }
-});
-
-test("no link is handed back for ordered signing, other people, or API sends", async () => {
-  const senderEmail = `sam-${randomUUID()}@example.test`;
-  const cases = [
-    // Signed in order, even with the sender first.
-    { emails: [senderEmail], offerSignNow: true, steps: [1, 2, 3] },
-    // The sender is not one of the signers.
-    { emails: [], offerSignNow: true, steps: [1, 1, 1] },
-    // Not asked for, as with a send through the API.
-    { emails: [senderEmail], offerSignNow: false, steps: [1, 1, 1] },
-  ];
-
-  for (const { emails, offerSignNow, steps } of cases) {
-    const draft = await createDraft(steps, emails);
-    const sent = await sendDraftEnvelope(
-      draft.userId,
-      draft.envelopeId,
-      { offerSignNow, senderEmail, senderName: "Sam Sender" },
-      { database },
-    );
-
-    assert.equal(sent.signNowPath, undefined);
-  }
 });
 
 test("advanced or qualified signatures are not sent to signers at the same time", async () => {

@@ -3,7 +3,6 @@
 // path here has a route file, so the two cannot drift apart. Lists of
 // allowed values come from the app's own, so they cannot drift either.
 
-import { MAX_CHECKBOX_GROUP_BOXES, selectionRules } from "../field-choices.ts";
 import { getMaxSignersPerEnvelope } from "../signer-limit.ts";
 import { dateFormats } from "../signing-date.ts";
 import {
@@ -267,8 +266,7 @@ export function buildOpenApiDocument(
               type: "string",
             },
             groupId: {
-              description:
-                "Radio buttons in one group, or checkboxes in one group. Every radio button needs one; a checkbox has one only when it is answered together with others.",
+              description: "Radio buttons in one group.",
               maxLength: 64,
               minLength: 1,
               pattern: "\\S",
@@ -285,21 +283,8 @@ export function buildOpenApiDocument(
             required: {
               default: true,
               description:
-                "Whether the signer must complete this field. Always required for signature, initials, date and name fields (false is refused with 400); text, checkbox, number, dropdown and radio fields may set false. Ignored for grouped checkboxes, whose selectionRule decides it.",
+                "Whether the signer must complete this field. Always required for signature, initials, date and name fields (false is refused with 400); text, checkbox, number, dropdown and radio fields may set false.",
               type: "boolean",
-            },
-            selectionCount: {
-              description:
-                "Grouped checkboxes only, with a selectionRule other than all: the number of boxes the rule counts. The same on every box of the group.",
-              maximum: MAX_CHECKBOX_GROUP_BOXES,
-              minimum: 1,
-              type: "integer",
-            },
-            selectionRule: {
-              description:
-                "Grouped checkboxes only, and the same on every box of the group: how many boxes the signer must tick. at_least, at_most or exactly selectionCount of them, or all of them. It also sets required: the boxes of an at_most group are optional, the others required.",
-              enum: [...selectionRules],
-              type: "string",
             },
             signer: { description: "The signer's ref.", type: "string" },
             type: { enum: [...fieldTypes], type: "string" },

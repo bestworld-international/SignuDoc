@@ -11,12 +11,9 @@ import {
   canSendEmail,
   createEmailService,
   createLazyEmailService,
-  fitsAsAttachments,
   isCaptureEmailDriverAllowed,
-  MAX_ATTACHMENT_BYTES,
   type EmailService,
 } from "./email.ts";
-import { smtpAttachmentBudget } from "./email-smtp.ts";
 
 // What the Resend client is asked to do when the service turns a request
 // away for rate. Nothing here talks to Resend.
@@ -169,44 +166,6 @@ test("a lazy email service with no provider fails the send, not its creation (is
   const service = createLazyEmailService(() => createEmailService({ env: {} }));
 
   await assert.rejects(service.send(MESSAGE), /RESEND_API_KEY/);
-});
-
-test("a lazy email service passes on the driver's attachment limit", async () => {
-  const service = createLazyEmailService(() =>
-    createEmailService({
-      env: { EMAIL_DRIVER: "smtp", SMTP_HOST: "smtp.example.test" },
-      smtpTransport: {
-        // @ts-expect-error Never called here.
-        async sendMail() {},
-      },
-    }),
-  );
-
-  assert.equal(
-    service.maxAttachmentBytes,
-    smtpAttachmentBudget(10 * 1024 * 1024),
-  );
-  assert.ok(service.maxAttachmentBytes! < MAX_ATTACHMENT_BYTES);
-  assert.equal(
-    fitsAsAttachments(
-      [
-        {
-          content: new Uint8Array(8 * 1024 * 1024),
-          contentType: "application/pdf",
-          filename: "signed.pdf",
-        },
-      ],
-      service.maxAttachmentBytes,
-    ),
-    false,
-  );
-
-  const unconfigured = createLazyEmailService(() =>
-    createEmailService({ env: {} }),
-  );
-
-  assert.equal(unconfigured.maxAttachmentBytes, undefined);
-  await assert.rejects(unconfigured.send(MESSAGE), /RESEND_API_KEY/);
 });
 
 test("signup knows when there is no email provider to send with (issue #95)", () => {

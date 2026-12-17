@@ -1,15 +1,11 @@
 import { hasEnv, type EnvSource } from "../utils/env.ts";
 
 export class ServiceConfigurationError extends Error {
-  /** The environment variables that are missing. */
-  readonly variableNames: readonly string[];
-
   constructor(serviceName: string, variableNames: readonly string[]) {
     super(
       `${serviceName} service requires environment variables: ${variableNames.join(", ")}`,
     );
     this.name = "ServiceConfigurationError";
-    this.variableNames = variableNames;
   }
 }
 
